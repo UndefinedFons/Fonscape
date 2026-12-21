@@ -69,20 +69,20 @@
     "vite": "7.3.8"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261202.1",
+    "@cloudflare/workers-types": "5.20261216.1",
     "@eslint/js": "10.0.1",
-    "@playwright/test": "1.65.2",
-    "@types/node": "22.20.7",
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",
-    "eslint": "10.16.0",
+    "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.0",
     "jsdom": "29.1.1",
     "sharp": "0.35.6",
     "typescript": "^6.0.3",
-    "typescript-eslint": "8.74.0",
-    "wrangler": "4.171.0"
+    "typescript-eslint": "8.76.0",
+    "wrangler": "4.176.0"
   },
   "engines": {
     "node": ">=22.18.0"
