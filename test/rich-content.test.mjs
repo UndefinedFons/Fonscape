@@ -65,6 +65,16 @@ A["$$E=mc^2$$"] -->|"$$\sqrt{x}$$"| B["$$\begin{bmatrix}1 & 2 \\\\ 3 & 4\end{bma
         assert.ok(markdown.querySelector("br"), "Markdown retains its explicit line break");
       }
     }
+    const plainSource = "flowchart LR\nA[开始] --> B[完成]";
+    await act(async () => root.render(createElement(MermaidDiagram, { key: plainSource, source: plainSource })));
+    const plainDeadline = Date.now() + 15000;
+    while (!document.querySelector(".mermaid-diagram--ready, .mermaid-diagram--error") && Date.now() < plainDeadline) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    }
+    const plainDiagram = document.querySelector(".mermaid-diagram--ready");
+    assert.ok(plainDiagram, document.getElementById("root").textContent);
+    assert.equal(plainDiagram.querySelectorAll("g.edgeLabel").length, 0, "empty edge labels are removed from plain flowcharts");
+    assert.equal(plainDiagram.querySelector("g.node rect")?.getAttribute("rx"), "12");
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();
@@ -116,25 +126,47 @@ test("Mermaid SVG retains diagram styling, geometry and safe references", async 
   const previous = globalThis.window;
   globalThis.window = dom.window;
   try {
-    const svg = sanitizeMermaidSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+    const svg = sanitizeMermaidSvg(`<svg xmlns="http://www.w3.org/2000/svg" class="flowchart" viewBox="0 0 320 180">
       <style>.node { fill: #ad467c; }</style><defs><marker id="arrow"><path d="M0 0L1 1"/></marker></defs>
+      <g class="cluster cluster-wide"><rect x="10" y="10" width="240" height="120"/><g class="cluster-label" transform="translate(80, 20)"><foreignObject width="120" height="20"><div xmlns="http://www.w3.org/1999/xhtml">宽分组</div></foreignObject></g></g>
+      <g class="cluster cluster-narrow"><rect x="10" y="140" width="120" height="40"/><g class="cluster-label" transform="translate(40, 144)"><foreignObject width="110" height="20"><div xmlns="http://www.w3.org/1999/xhtml">很长的窄分组标题</div></foreignObject></g></g>
+      <g class="edgeLabel"><rect x="10" y="20" width="60" height="24"/><text>软链</text></g>
+      <g class="edgeLabel empty-label"><g class="label"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg"><span class="edgeLabel"></span></div></foreignObject></g></g>
       <g class="node"><rect class="basic label-container" width="80" height="40"/><text>中文标签</text></g>
-      <rect class="actor actor-top" rx="12" ry="12"/><path marker-end="url(#arrow)" d="M0 0L30 30"/>
+      <rect class="actor actor-top actor-default" rx="3" ry="3"/><rect class="actor actor-top actor-custom" rx="12" ry="12"/><path marker-end="url(#arrow)" d="M0 0L30 30"/>
     </svg>`);
     const container = dom.window.document.createElement("div");
     container.innerHTML = svg;
     const root = container.querySelector("svg");
-    assert.equal(root.getAttribute("width"), "320");
-    assert.equal(root.getAttribute("height"), "180");
-    assert.equal(root.style.width, "320px");
+    assert.equal(root.getAttribute("width"), "341");
+    assert.equal(root.getAttribute("height"), "188");
+    assert.equal(root.style.width, "341px");
     assert.equal(root.style.maxWidth, "none");
     assert.equal(root.style.height, "auto");
-    assert.equal(root.querySelector("g rect").getAttribute("rx"), "8");
-    assert.equal(root.querySelector("g rect").getAttribute("ry"), "8");
-    assert.equal(root.querySelector("rect.actor").getAttribute("rx"), "12");
+    assert.equal(root.querySelector("g.cluster-wide rect").getAttribute("rx"), "16");
+    assert.equal(root.querySelector("g.cluster-wide rect").getAttribute("ry"), "16");
+    assert.equal(root.querySelector("g.cluster-wide .cluster-label").getAttribute("transform"), "translate(30, 20)");
+    assert.equal(root.querySelector("g.cluster-narrow rect").getAttribute("x"), "-13");
+    assert.equal(root.querySelector("g.cluster-narrow rect").getAttribute("width"), "166");
+    assert.equal(root.querySelector("g.cluster-narrow rect").getAttribute("y"), "134");
+    assert.equal(root.querySelector("g.cluster-narrow rect").getAttribute("height"), "46");
+    assert.equal(root.querySelector("g.cluster-narrow .cluster-label").getAttribute("transform"), "translate(15, 144)");
+    assert.equal(root.querySelectorAll("g.edgeLabel").length, 1);
+    assert.equal(root.querySelector("g.edgeLabel.empty-label"), null);
+    const edgeRect = root.querySelector("g.edgeLabel rect");
+    assert.equal(edgeRect.getAttribute("rx"), "10");
+    assert.equal(edgeRect.getAttribute("ry"), "10");
+    assert.equal(edgeRect.getAttribute("x"), "0");
+    assert.equal(edgeRect.getAttribute("y"), "16");
+    assert.equal(edgeRect.getAttribute("width"), "80");
+    assert.equal(edgeRect.getAttribute("height"), "32");
+    assert.equal(root.querySelector("g.node rect").getAttribute("rx"), "12");
+    assert.equal(root.querySelector("g.node rect").getAttribute("ry"), "12");
+    assert.equal(root.querySelector("rect.actor-default").getAttribute("rx"), "10");
+    assert.equal(root.querySelector("rect.actor-custom").getAttribute("rx"), "12");
     assert.equal(root.querySelector("style").textContent, ".node { fill: #ad467c; }");
     assert.equal(root.querySelector("path[marker-end]").getAttribute("marker-end"), "url(#arrow)");
-    assert.equal(root.querySelector("text").textContent, "中文标签");
+    assert.equal(root.querySelector("g.node text").textContent, "中文标签");
     for (const invalid of [undefined, 123, "<svg>", "<div/>", '<svg xmlns="http://www.w3.org/1999/xhtml"/>']) {
       assert.equal(sanitizeMermaidSvg(invalid), "");
     }

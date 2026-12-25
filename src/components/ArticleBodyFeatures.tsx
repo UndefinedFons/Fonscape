@@ -87,45 +87,50 @@ function readThemeColor(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-function getMermaidThemeVariables() {
+function getMermaidThemeVariables(theme: "dark" | "light") {
   const accent = readThemeColor("--accent", "#ad467c");
+  const surface = readThemeColor("--surface", "#fffafd");
   const surfaceSoft = readThemeColor("--surface-soft", "#f7eaf4");
   const text = readThemeColor("--text", "#50335f");
   const muted = readThemeColor("--muted", "#745f80");
   const line = readThemeColor("--line", "#dfc9dd");
+  const cardSurface = theme === "dark" ? surfaceSoft : surface;
+  const palette = theme === "dark"
+    ? ["#d97eab", "#a289d6", "#6caac2", "#de9970", "#75b397", "#ba8cd4", "#cf8c9a", "#85a8d4", "#c4a476", "#8bb8a9", "#c789b8", "#959cd4"]
+    : ["#c96b97", "#8f74c4", "#5d9db5", "#d48c62", "#66a388", "#a97ac2", "#c27d8b", "#7599c4", "#b59668", "#7ea89a", "#b879a8", "#848bc2"];
   return {
     background: surfaceSoft,
-    primaryColor: surfaceSoft,
+    primaryColor: cardSurface,
     primaryTextColor: text,
-    primaryBorderColor: accent,
+    primaryBorderColor: line,
     secondaryColor: surfaceSoft,
     secondaryTextColor: text,
     secondaryBorderColor: line,
     tertiaryColor: surfaceSoft,
     tertiaryTextColor: muted,
     tertiaryBorderColor: line,
-    lineColor: accent,
-    arrowheadColor: accent,
+    lineColor: muted,
+    arrowheadColor: muted,
     textColor: text,
-    nodeBkg: surfaceSoft,
-    mainBkg: surfaceSoft,
+    nodeBkg: cardSurface,
+    mainBkg: cardSurface,
     nodeBorder: line,
     clusterBkg: surfaceSoft,
     clusterBorder: line,
-    defaultLinkColor: accent,
-    titleColor: text,
-    edgeLabelBackground: surfaceSoft,
+    defaultLinkColor: muted,
+    titleColor: muted,
+    edgeLabelBackground: cardSurface,
     nodeTextColor: text,
-    noteBkgColor: surfaceSoft,
+    noteBkgColor: cardSurface,
     noteTextColor: text,
     noteBorderColor: line,
-    actorBorder: accent,
-    actorBkg: surfaceSoft,
+    actorBorder: line,
+    actorBkg: cardSurface,
     actorTextColor: text,
     actorLineColor: line,
-    signalColor: accent,
+    signalColor: muted,
     signalTextColor: text,
-    labelBoxBkgColor: surfaceSoft,
+    labelBoxBkgColor: cardSurface,
     labelBoxBorderColor: line,
     labelTextColor: text,
     loopTextColor: text,
@@ -136,10 +141,148 @@ function getMermaidThemeVariables() {
     sectionBkgColor: surfaceSoft,
     altSectionBkgColor: surfaceSoft,
     gridColor: line,
+    pie1: palette[0],
+    pie2: palette[1],
+    pie3: palette[2],
+    pie4: palette[3],
+    pie5: palette[4],
+    pie6: palette[5],
+    pie7: palette[6],
+    pie8: palette[7],
+    pie9: palette[8],
+    pie10: palette[9],
+    pie11: palette[10],
+    pie12: palette[11],
+    pieTitleTextColor: text,
+    pieLegendTextColor: text,
+    pieSectionTextColor: theme === "dark" ? "#fffafd" : "#ffffff",
+    pieStrokeColor: surface,
+    pieOuterStrokeColor: line,
+    pieStrokeWidth: "1.5px",
+    pieOuterStrokeWidth: "1px",
+    pieOpacity: theme === "dark" ? "0.9" : "0.92",
+    git0: palette[0],
+    git1: palette[1],
+    git2: palette[2],
+    git3: palette[3],
+    git4: palette[4],
+    git5: palette[5],
+    git6: palette[6],
+    git7: palette[7],
+    cScale0: palette[0],
+    cScale1: palette[1],
+    cScale2: palette[2],
+    cScale3: palette[3],
+    cScale4: palette[4],
+    cScale5: palette[5],
+    cScale6: palette[6],
+    cScale7: palette[7],
     fontFamily: '"Noto Sans SC", sans-serif',
-    radius: 8,
-    strokeWidth: 1.2,
+    fontSize: "12px",
+    radius: 12,
+    strokeWidth: 1.25,
   };
+}
+
+function getMermaidBaseThemeCSS(theme: "dark" | "light"): string {
+  const clusterFill = theme === "dark"
+    ? "color-mix(in srgb, var(--surface-soft) 32%, transparent)"
+    : "color-mix(in srgb, var(--surface-soft) 52%, transparent)";
+  const nodeFill = theme === "dark"
+    ? "color-mix(in srgb, var(--surface-soft) 72%, var(--surface))"
+    : "color-mix(in srgb, var(--surface) 98%, #fff)";
+  const edgeLabelFill = theme === "dark"
+    ? "color-mix(in srgb, var(--surface) 96%, var(--surface-soft))"
+    : "var(--surface)";
+  const connectorColor = "color-mix(in srgb, var(--muted) 56%, var(--line))";
+  return `
+    .cluster > rect {
+      fill: ${clusterFill};
+      stroke: color-mix(in srgb, var(--line) 76%, transparent);
+      stroke-width: 1px;
+    }
+    .cluster-label foreignObject, .cluster-label foreignObject > div {
+      overflow: visible;
+    }
+    .cluster-label text, .cluster-label span, .cluster-label p {
+      fill: var(--muted);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .node.default > rect.basic.label-container,
+    .node.default > circle,
+    .node.default > ellipse,
+    .node.default > polygon,
+    .node.default > path,
+    rect.actor {
+      fill: ${nodeFill};
+      stroke: color-mix(in srgb, var(--line) 84%, transparent);
+      stroke-width: 1px;
+    }
+    .node.default, g.actor {
+      filter: drop-shadow(0 4px 12px color-mix(in srgb, var(--shadow-color) 50%, transparent));
+    }
+    .nodeLabel, .node text, .node p, .node span {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.5;
+    }
+    .node.default .label:not([style*="color"]) .nodeLabel:has(strong),
+    .node.default .label:not([style*="color"]) .nodeLabel:has(b) {
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 400;
+      line-height: 1.55;
+    }
+    .node.default .label:not([style*="color"]) .nodeLabel strong,
+    .node.default .label:not([style*="color"]) .nodeLabel b {
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 700;
+      display: inline-block;
+      margin-bottom: 2px;
+    }
+    .flowchart-link, .edgePath .path, .messageLine0, .messageLine1 {
+      stroke: ${connectorColor};
+      stroke-width: 1.35px;
+      stroke-linecap: round;
+    }
+    .edge-pattern-dotted, .flowchart-link.edge-pattern-dotted {
+      stroke-dasharray: 5 4;
+    }
+    #filled-head path, #arrowhead path, .flowchart .marker, .flowchart .marker path, .flowchart .arrowheadPath {
+      fill: ${connectorColor};
+      stroke: none;
+    }
+    .edgeLabel .labelBkg:empty, .edgeLabel .labelBkg:has(> .edgeLabel:empty) {
+      display: none;
+    }
+    .edgeLabel:not(:has(.katex)) .labelBkg {
+      display: inline-block;
+      background-color: ${edgeLabelFill};
+      border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+      border-radius: 999px;
+      padding: 4px 14px;
+      box-shadow: 0 2px 8px color-mix(in srgb, var(--shadow-color) 36%, transparent);
+    }
+    .edgeLabel:not(:has(.katex)) rect.background, .edgeLabel:not(:has(.katex)) rect {
+      fill: ${edgeLabelFill};
+      stroke: color-mix(in srgb, var(--line) 80%, transparent);
+      stroke-width: 1px;
+      opacity: 0.98;
+    }
+    .edgeLabel foreignObject {
+      overflow: visible;
+    }
+    .edgeLabel:not(:has(.katex)) text, .edgeLabel:not(:has(.katex)) span, .edgeLabel:not(:has(.katex)) p {
+      fill: var(--muted);
+      color: var(--muted);
+      font-size: 11.5px;
+      line-height: 1.35;
+    }
+  `;
 }
 
 function currentDocumentTheme(): "dark" | "light" {
@@ -180,26 +323,36 @@ async function loadMermaidMathStyles(source: string): Promise<void> {
   }
 }
 
-function renderMermaid(mermaid: Mermaid, id: string, source: string, themeVariables: ReturnType<typeof getMermaidThemeVariables>): Promise<RenderResult> {
+function renderMermaid(mermaid: Mermaid, id: string, source: string, theme: "dark" | "light"): Promise<RenderResult> {
   const task = mermaidRenderQueue.then(async () => {
+    const themeVariables = getMermaidThemeVariables(theme);
     const mathLabels = /\$\$[\s\S]+?\$\$/u.test(source);
     const horizontalFlowchart = /^\s*(?:flowchart|graph)\s+(?:LR|RL)\b/mu.test(source);
     if (mathLabels) await loadMermaidMathStyles(source);
+    const mathThemeCSS = !mathLabels ? "" : horizontalFlowchart ? `
+        .edgeLabel:has(.katex) .label { transform-box: fill-box; translate: 0 calc(-50% - 4px); }
+        .edgeLabel:has(.katex), .edgeLabel:has(.katex) .labelBkg { background: transparent; border: 0; box-shadow: none; padding: 0; }
+      ` : `.edgeLabel .labelBkg { background-color: ${themeVariables.edgeLabelBackground}; }`;
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
       suppressErrorRendering: true,
       maxTextSize: MAX_MERMAID_SOURCE_LENGTH,
       maxEdges: 1000,
-      htmlLabels: mathLabels,
+      htmlLabels: true,
       forceLegacyMathML: mathLabels,
       theme: "base",
       themeVariables,
-      themeCSS: !mathLabels ? undefined : horizontalFlowchart ? `
-        .edgeLabel:has(.katex) .label { transform-box: fill-box; translate: 0 calc(-50% - 4px); }
-        .edgeLabel:has(.katex), .edgeLabel:has(.katex) .labelBkg { background: transparent; }
-      ` : `.edgeLabel .labelBkg { background-color: ${themeVariables.edgeLabelBackground}; }`,
-      flowchart: { useMaxWidth: true },
+      themeCSS: `${getMermaidBaseThemeCSS(theme)}\n${mathThemeCSS}`,
+      flowchart: {
+        useMaxWidth: true,
+        htmlLabels: true,
+        curve: "basis",
+        padding: 16,
+        nodeSpacing: 22,
+        rankSpacing: 52,
+        subGraphTitleMargin: { top: 12, bottom: 12 },
+      },
       sequence: { useMaxWidth: true },
     });
     return mermaid.render(id, source);
@@ -227,7 +380,7 @@ export function MermaidDiagram({ source }: { source: string }) {
       }
       try {
         const mermaid = await loadMermaid();
-        const result = await renderMermaid(mermaid, `fonscape-mermaid-${generatedId}`, source, getMermaidThemeVariables());
+        const result = await renderMermaid(mermaid, `fonscape-mermaid-${generatedId}`, source, theme);
         const svg = sanitizeMermaidSvg(result?.svg);
         if (!svg) throw new Error("Mermaid SVG 无效。");
         if (active) setState({ status: "ready", svg });
