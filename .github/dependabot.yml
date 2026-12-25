@@ -53,6 +53,10 @@ updates:
       - dependency-name: vite
         update-types:
           - version-update:semver-major
+      # Mermaid 12+/13+ splits math/HTML plugins and rewrites SVG output and chunks; keep 11.x until a dedicated migration.
+      - dependency-name: mermaid
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: github-actions
     directory: /
