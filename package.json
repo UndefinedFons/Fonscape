@@ -54,7 +54,7 @@
     "@libsql/client": "0.18.0",
     "@meting/core": "1.6.1",
     "@phosphor-icons/react": "^2.1.10",
-    "@vercel/functions": "3.12.1",
+    "@vercel/functions": "4.0.7",
     "@vitejs/plugin-react": "5.2.0",
     "dompurify": "3.5.1",
     "katex": "^0.19.1",
