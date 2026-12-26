@@ -267,6 +267,7 @@
   gap:8px;
   margin-top:0;
 }
+.home-refresh-profile-heading + .home-refresh-stats { margin-top:22px; }
 .home-refresh-stats>span { display:flex; align-items:baseline; justify-content:center; gap:5px; padding-block:8px; }
 .home-refresh-stats strong { font:700 20px "Zen Maru Gothic",sans-serif; }
 .home-refresh-stats small { color:var(--muted); font-size:9px; }
@@ -546,6 +547,7 @@
   .home-refresh-profile-heading strong { font-size:28px; }
   .home-refresh-profile>p { margin:20px 0 14px; }
   .home-refresh-stats { margin-top:0; }
+  .home-refresh-profile-heading + .home-refresh-stats { margin-top:18px; }
   .home-refresh-section { padding:22px 18px 20px; border-radius:18px; }
   .home-refresh-section-heading { align-items:end; margin-bottom:15px; }
   .home-refresh-section-heading h2 { font-size:22px; }

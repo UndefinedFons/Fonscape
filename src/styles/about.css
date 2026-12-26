@@ -16,11 +16,15 @@
 .about-portrait-placeholder { width:100%; height:auto; aspect-ratio:1; border-radius:26px; outline:1px solid color-mix(in srgb,var(--line) 52%,transparent); outline-offset:-1px; box-shadow:none; }
 .about-profile-copy { padding:26px 4px 0; }
 .about-profile-copy h2 { margin:7px 0 4px; font:700 31px "Zen Maru Gothic",sans-serif; }
+.about-profile-copy h2:last-child { margin-bottom:0; }
 .about-profile-copy>p { margin:0; color:var(--muted); font-size:12px; line-height:1.7; }
 .about-interest-list { display:flex; flex-wrap:wrap; gap:5px 0; margin-top:21px; color:var(--muted); font-size:10px; }
+.about-profile-copy h2 + .about-interest-list { margin-top:16px; }
 .about-interest-list span { display:inline-flex; align-items:center; }
 .about-interest-list span+span::before { content:"·"; margin:0 8px; color:var(--accent); }
 .about-channel-list { width:min(100%,320px); display:grid; grid-template-columns:repeat(auto-fit,minmax(42px,42px)); align-items:center; justify-content:center; gap:10px; margin-top:24px; padding:5px 0; }
+.about-profile-copy h2 + .about-channel-list { margin-top:18px; }
+.about-profile-copy > p + .about-channel-list { margin-top:20px; }
 .about-channel { width:42px; min-height:42px; height:42px; display:grid; place-items:center; padding:0; border:1px solid var(--line); border-radius:12px; background:color-mix(in srgb,var(--surface) 62%,transparent); color:var(--text); font:inherit; cursor:pointer; transition:background-color .25s ease,border-color .25s ease,box-shadow .25s ease,transform .25s cubic-bezier(.22,1,.36,1); }
 .about-channel:hover,.about-channel:focus-visible { background:color-mix(in srgb,var(--accent) 12%,var(--surface)); border-color:color-mix(in srgb,var(--accent) 62%,var(--line)); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent); outline:none; transform:translateY(-1px); }
 .about-channel:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
@@ -62,8 +66,12 @@
   );
 }
 .about-story>header { padding:2px 0 27px; }
+.about-story > header:last-child { padding-bottom:0; }
+.about-story > header.about-story-header--eyebrow-only { padding-bottom:16px; }
 .about-story>header h2 { max-width:720px; margin:9px 0 10px; font:700 clamp(30px,3.2vw,44px)/1.35 "Zen Maru Gothic",sans-serif; letter-spacing:-.02em; }
 .about-story>header p { margin:0; color:var(--muted); font-size:13px; letter-spacing:.03em; }
+.about-story > header > :first-child { margin-top:0; }
+.about-story > header > :last-child { margin-bottom:0; }
 .about-story .prose-block { max-width:720px; }
 .about-story .prose-block p { margin:0; color:var(--muted); font-size:14px; line-height:2.15; text-wrap:pretty; }
 .about-story .prose-block p+p { margin-top:22px; }
@@ -90,9 +98,12 @@
   .about-profile-copy { padding-top:23px; text-align:center; }
   .about-interest-list { justify-content:center; }
   .about-channel-list { gap:10px 12px; margin:24px auto 0; padding:4px 8px; }
+  .about-profile-copy h2 + .about-channel-list { margin-top:18px; }
+  .about-profile-copy > p + .about-channel-list { margin-top:20px; }
   .about-story { padding:0; border-left:0; }
   .about-story::before { position:static; display:block; width:44px; height:3px; margin-bottom:24px; background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 12%,transparent)); }
   .about-story>header { padding-bottom:24px; }
+  .about-story > header.about-story-header--eyebrow-only { padding-bottom:14px; }
   .about-story>header h2 { font-size:32px; }
   .about-story .prose-block p { font-size:14px; line-height:2.05; }
   .about-comments { width:calc(100% - 32px); padding-bottom:66px; }
