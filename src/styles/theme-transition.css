@@ -1,0 +1,62 @@
+@media (prefers-reduced-motion: no-preference) {
+/* Surface and container chrome */
+.app-shell.theme-changing,
+.app-shell.theme-changing :is(
+  .material-panel,.header-center,.main-nav,.header-actions,.article-outline.is-open,.article-outline.is-open nav,
+  .home-refresh-feature-empty,.home-refresh-profile,.home-refresh-section,.home-refresh-recent,
+  .home-refresh-news-card,.home-refresh-news-cover,.home-refresh-list>a,.home-music-card,.home-music-play,
+  .article-card,.article-card-media,.article-type-tabs,.article-type-indicator,.article-index-actions button,
+  .archive-controls button,.archive-return,.archive-timeline>a,.pagination button,
+  .poem-card,.poem-card-footer,.poem-page>article,.poem-lines,
+  .friend-card,.friend-card-avatar,.friend-card-meta,.friend-request,.friend-request input,
+  .friend-request-preview,.friend-request-preview pre,.friends-empty,
+  .about-channel,.about-portrait>img,.music-stage,.music-stage-art,.music-play-primary,
+  .music-stage-controls,.music-listening-note,.music-mini-player__card,
+  .series-navigation,.series-navigation>header,.series-navigation>div>*,
+  .search-dialog,.settings-dialog,.account-dialog,.article-filter-dialog,.search-input-wrap,
+  .search-scopes,.search-results,.search-result,.settings-toggle,.settings-toggle>i,.settings-toggle>i>span,
+  .community-input,.comment-composer textarea,.comment-composer--reply,.comments-heading-icon,
+  .comment-replies-toggle,.author-badge,.account-mode-tabs,.account-comment-list a,.account-reply-list>a,
+  .article-tags a,.article-music-player,.article-music-toggle,.article-cover,footer,.community-account-notice
+),
+.app-shell.theme-changing :is(.article-index--archive,.search-scopes,.account-mode-tabs)::before {
+  transition-property:background-color,color,border-color,outline-color,box-shadow!important;
+  transition-duration:var(--theme-transition-duration)!important;
+  transition-timing-function:var(--theme-transition-ease)!important;
+}
+/* Controls, links, metadata and copy */
+.app-shell.theme-changing :is(
+  .main-nav a,.nav-active-indicator,.icon-button,.article-outline.is-open nav button,.back-button,
+  .eyebrow,.category,.post-meta,.article-lede,.about-channel-icon,
+  .home-refresh-profile-heading small,.home-refresh-profile-heading em,.home-refresh-profile>p,
+  .home-refresh-stats small,.home-refresh-section-heading small,.home-refresh-section-heading>a,
+  .home-refresh-news-meta small,.home-refresh-news-meta time,.home-refresh-news-copy>p,
+  .home-refresh-news-foot small,.home-refresh-news-foot em,
+  .article-card p,.article-card-excerpt,.poem-card p,.poem-card time,.poem-card-stats,.poem-card-link,.poem-note,
+  .friend-card-description em,.friend-card-owner,.about-profile-copy>p,.about-interest-list,
+  .about-story>header p,.about-story .prose-block p,
+  .comments-heading small,.comments-heading>span,.comment-login-prompt p,.comment-composer-head,.comment-composer-foot>span
+),
+.app-shell.theme-changing .inner-hero::after,
+.app-shell.theme-changing :is(.about-story,.header-center.has-article-reading-progress,footer)::before {
+  transition-property:color,background-color,border-color!important;
+  transition-duration:var(--theme-transition-duration)!important;
+  transition-timing-function:var(--theme-transition-ease)!important;
+}
+/* Viewport-visible article prose elements */
+.app-shell.theme-changing .article-prose>[data-theme-visible],
+.app-shell.theme-changing .article-prose>h2[data-theme-visible]::after,
+.app-shell.theme-changing .article-prose>[data-theme-visible]>:is(header,div),
+.app-shell.theme-changing .article-prose>[data-theme-visible] :is(a,code,h2,h2::after,.article-section-number,blockquote.article-callout,blockquote.article-callout>header,blockquote.article-callout>div,.article-table-wrap,th,td,tr,.mermaid-diagram--ready,.article-image-caption,.article-inline-image img) {
+  transition-property:color,background-color,border-color,box-shadow!important;
+  transition-duration:var(--theme-transition-duration)!important;
+  transition-timing-function:var(--theme-transition-ease)!important;
+}
+/* Viewport-visible comment threads */
+.app-shell.theme-changing .comment-thread[data-theme-visible],
+.app-shell.theme-changing .comment-thread[data-theme-visible] :is(.comment-main>header time,.comment-main>header small,.comment-reply-to,.comment-actions button,.comment-replies-toggle,.author-badge) {
+  transition-property:color,background-color,border-color!important;
+  transition-duration:var(--theme-transition-duration)!important;
+  transition-timing-function:var(--theme-transition-ease)!important;
+}
+}

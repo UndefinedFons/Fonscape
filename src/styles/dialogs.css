@@ -1,0 +1,95 @@
+.empty-state { padding-block:200px; text-align:center; }
+.dialog-backdrop { position:fixed; z-index:100; inset:0; display:grid; place-items:start center; padding:120px 20px; overflow-y:auto; overscroll-behavior:contain; background:rgba(43,23,52,.58); backdrop-filter:blur(8px); animation:dialog-backdrop-in .24s ease-out both; transition:background-color .42s cubic-bezier(.4,0,.2,1); }
+.search-dialog { width:min(650px,100%); padding:20px; border:1px solid var(--line); border-radius:22px; background:var(--surface); box-shadow:var(--shadow); transform-origin:top center; animation:dialog-panel-in .34s cubic-bezier(.22,1,.36,1) both; }
+.dialog-backdrop.is-closing { pointer-events:none; animation:dialog-backdrop-out .24s ease-in both; }
+.dialog-backdrop.is-closing .search-dialog { animation:dialog-panel-out .22s ease-in both; }
+.settings-dialog { width:min(510px,100%); padding:24px; border:1px solid var(--line); border-radius:22px; background:var(--surface); box-shadow:var(--shadow); transform-origin:top center; animation:dialog-panel-in .34s cubic-bezier(.22,1,.36,1) both; }
+.dialog-backdrop.is-closing .settings-dialog { animation:dialog-panel-out .24s ease-in both; }
+.dialog-skeleton-content { display:grid; align-content:start; gap:12px; }
+.dialog-skeleton-content--search { min-height:260px; }
+.dialog-skeleton-content--settings { min-height:124px; }
+.dialog-skeleton-content--account { min-height:378px; }
+.dialog-skeleton-line,.dialog-skeleton-block { position:relative; display:block; overflow:hidden; border-radius:999px; }
+.dialog-skeleton-line::after,.dialog-skeleton-block::after { content:""; position:absolute; top:0; bottom:0; left:0; width:660%; background:linear-gradient(90deg,var(--surface-soft),color-mix(in srgb,var(--surface) 65%,var(--accent-soft)),var(--surface-soft)) 0 0/calc(100% / 3) 100%; animation:content-loading 1.4s linear infinite; pointer-events:none; }
+.dialog-skeleton-line { height:14px; }
+.dialog-skeleton-line--title { width:34%; height:22px; }
+.dialog-skeleton-line--wide { width:78%; }
+.dialog-skeleton-line--medium { width:56%; }
+.dialog-skeleton-block { height:112px; margin-top:8px; border-radius:16px; }
+.search-dialog.had-loading>:not(.dialog-skeleton-content),.settings-dialog.had-loading>:not(.dialog-skeleton-content),.account-dialog.had-loading>:not(.account-dialog-close):not(.dialog-skeleton-content) { animation:dialog-content-reveal .2s ease-out both; }
+.settings-dialog>header { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; }
+.settings-dialog>header>span { display:grid; gap:4px; }
+.settings-dialog>header small { color:var(--accent); font-size:9px; font-weight:800; letter-spacing:.16em; }
+.settings-dialog>header h2 { margin:0; font:700 26px/1.3 "Zen Maru Gothic",sans-serif; }
+.settings-dialog>header p { margin:2px 0 0; color:var(--muted); font-size:11px; }
+:is(.settings-dialog,.music-queue-dialog)>header button { position:relative; isolation:isolate; width:36px; height:36px; flex:none; display:grid; place-items:center; padding:0; border:0; border-radius:10px; background:transparent; color:var(--muted); cursor:pointer; transition:color .22s ease,transform .2s cubic-bezier(.22,1,.36,1),box-shadow .26s ease; }
+:is(.settings-dialog,.music-queue-dialog)>header button::before { content:""; position:absolute; z-index:-1; inset:0; border-radius:inherit; background:var(--surface-soft); opacity:0; transform:scale(.68); transition:opacity .2s ease,transform .28s cubic-bezier(.22,1,.36,1); }
+:is(.settings-dialog,.music-queue-dialog)>header button:hover,:is(.settings-dialog,.music-queue-dialog)>header button:focus-visible { color:var(--accent); outline:0; box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 42%,transparent); }
+:is(.settings-dialog,.music-queue-dialog)>header button:hover::before,:is(.settings-dialog,.music-queue-dialog)>header button:focus-visible::before { opacity:1; transform:scale(1); }
+:is(.settings-dialog,.music-queue-dialog)>header button:active { transform:scale(.88); }
+.settings-toggle { width:100%; min-height:86px; display:flex; align-items:center; justify-content:space-between; gap:18px; margin-top:24px; padding:16px 18px; border:1px solid var(--line); border-radius:16px; background:color-mix(in srgb,var(--surface-soft) 52%,var(--surface)); color:var(--text); text-align:left; cursor:pointer; transition:border-color .24s ease,background-color .24s ease; }
+.settings-toggle:hover,.settings-toggle:focus-visible { border-color:color-mix(in srgb,var(--accent) 58%,var(--line)); outline:none; }
+.settings-toggle>span { min-width:0; display:grid; gap:5px; }
+.settings-toggle strong { font:650 15px "Zen Maru Gothic",sans-serif; }
+.settings-toggle small { color:var(--muted); font-size:11px; line-height:1.65; }
+.settings-toggle>i { position:relative; width:44px; height:25px; flex:none; padding:3px; border:1px solid var(--line); border-radius:999px; background:var(--surface); transition:border-color .28s ease,background-color .28s ease; }
+.settings-toggle>i>span { display:block; width:17px; height:17px; border-radius:50%; background:var(--muted); transition:transform .3s cubic-bezier(.22,1,.36,1),background-color .28s ease; }
+.settings-toggle.is-on>i { border-color:var(--accent); background:var(--accent-soft); }
+.settings-toggle.is-on>i>span { background:var(--accent); transform:translateX(19px); }
+.search-input-wrap { display:grid; grid-template-columns:28px 1fr 36px; align-items:center; gap:8px; padding:10px 12px; border:1px solid var(--line); border-radius:14px; }
+.search-input-wrap input { width:100%; border:0; outline:0; background:transparent; color:var(--text); font-size:16px; }
+.search-input-wrap button { position:relative; isolation:isolate; width:36px; height:36px; display:grid; place-items:center; padding:0; border:0; border-radius:10px; background:transparent; color:var(--muted); cursor:pointer; transition:color .22s ease,transform .2s cubic-bezier(.22,1,.36,1),box-shadow .26s ease; }
+.search-input-wrap button::before { content:""; position:absolute; z-index:-1; inset:0; border-radius:inherit; background:var(--surface-soft); opacity:0; transform:scale(.68); transition:opacity .2s ease,transform .28s cubic-bezier(.22,1,.36,1); }
+.search-input-wrap button:hover,.search-input-wrap button:focus-visible { color:var(--accent); outline:0; box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 42%,transparent); }
+.search-input-wrap button:hover::before,.search-input-wrap button:focus-visible::before { opacity:1; transform:scale(1); }
+.search-input-wrap button:active { transform:scale(.88); }
+.search-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:12px 4px 8px; }
+.search-scopes { display:flex; flex-wrap:wrap; gap:6px; }
+.search-scopes button { min-height:32px; padding:0 11px; border:1px solid var(--line); border-radius:999px; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; transition:background-color .2s ease,border-color .2s ease,color .2s ease; }
+.search-scopes button:hover,.search-scopes button.active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+.search-count { flex:none; margin:0; color:var(--text); font-size:12px; font-variant-numeric:tabular-nums; }
+.search-results { max-height:min(55vh,440px); border-top:1px solid var(--line); overflow-y:auto; overscroll-behavior:contain; }
+.search-result { display:grid; grid-template-columns:38px minmax(0,1fr) 20px; align-items:center; gap:11px; padding:12px 8px; border-bottom:1px solid var(--line); border-radius:10px; transition:background-color .24s ease,color .24s ease,transform .34s cubic-bezier(.22,1,.36,1); }
+.search-result:hover,.search-result:focus-visible { background:var(--surface-soft); color:var(--accent); outline:none; transform:translateX(4px); }
+.search-result>svg { transition:color .24s ease,transform .34s cubic-bezier(.22,1,.36,1); }
+.search-result:hover>svg,.search-result:focus-visible>svg { color:var(--accent); transform:translateX(3px); }
+.search-result-icon { width:38px; height:38px; display:grid; place-items:center; border-radius:11px; color:var(--accent); background:var(--accent-soft); }
+.search-result-icon--poem { color:var(--blue); background:color-mix(in srgb,var(--blue) 15%,var(--surface)); }
+.search-result-icon--music { color:color-mix(in srgb,var(--accent) 58%,var(--blue)); background:color-mix(in srgb,var(--accent) 10%,var(--surface)); }
+.search-result-copy { min-width:0; display:grid; gap:3px; }
+.search-result-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 15px "Zen Maru Gothic",sans-serif; }
+.search-result-copy small { overflow:hidden; color:var(--muted); font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.search-result>svg { color:var(--muted); }
+.no-results { padding:32px 8px; color:var(--muted); text-align:center; }
+.search-load-error { display:flex; flex-direction:column; align-items:center; gap:12px; }
+.search-load-error button { min-height:34px; padding:0 14px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--accent); font:600 12px "Noto Sans SC",sans-serif; cursor:pointer; }
+footer { position:relative; flex:none; display:grid; gap:7px; padding:27px 20px 34px; border-top:0; background:transparent; color:var(--text); font-size:12px; font-weight:550; text-align:center; }
+footer::before { content:""; position:absolute; top:0; left:50%; width:min(1180px,calc(100% - 48px)); height:1px; transform:translateX(-50%); background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--line) 38%,transparent) 18%,color-mix(in srgb,var(--line) 52%,transparent) 50%,color-mix(in srgb,var(--line) 38%,transparent) 82%,transparent 100%); opacity:.72; pointer-events:none; }
+.blog-age { font-variant-numeric:tabular-nums; }
+.blog-age strong { color:var(--text); font-weight:500; }
+.footer-theme-link { position:relative; display:inline-block; color:inherit; text-decoration:none; transition:color .24s ease,transform .18s ease; }
+.footer-theme-link::after { content:""; position:absolute; right:0; bottom:-2px; left:0; height:1px; border-radius:999px; background:currentColor; opacity:.72; transform:scaleX(0); transform-origin:center; transition:transform .28s cubic-bezier(.22,1,.36,1),opacity .2s ease; }
+.footer-theme-link:hover,.footer-theme-link:focus-visible { color:var(--accent); outline:none; }
+.footer-theme-link:hover::after,.footer-theme-link:focus-visible::after { opacity:1; transform:scaleX(1); }
+.footer-theme-link:active { transform:translateY(1px) scale(.98); }
+.route-loading-content { width:min(790px,100%); min-height:320px; margin:0 auto; padding:28px 0; }
+.route-view { min-width:0; flex:1 0 auto; }
+.route-load-error { width:min(calc(100% - 40px),560px); margin:clamp(32px,8vh,88px) auto; padding:30px; text-align:center; }
+.route-load-error h2 { margin:0 0 8px; font:600 22px/1.4 "Zen Maru Gothic",sans-serif; }
+.route-load-error p { margin:0 0 18px; color:var(--muted); font-size:13px; line-height:1.7; }
+.route-load-error button { padding:9px 18px; border:1px solid var(--line); border-radius:999px; background:var(--accent); color:#fff; font:600 12px "Noto Sans SC",sans-serif; cursor:pointer; }
+.collection-load-error { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:10px; margin:18px auto 4px; color:var(--muted); font-size:12px; text-align:center; }
+.collection-load-error button { min-height:34px; padding:0 13px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--accent); font:600 12px "Noto Sans SC",sans-serif; cursor:pointer; }
+.route-view > main > .inner-hero + * {
+  /* The only hero-to-content rhythm for primary routes. New sections inherit it structurally. */
+  margin-top:var(--route-content-gap);
+}
+.route-view--detail { animation:route-view-in .65s cubic-bezier(.16,1,.3,1) both; }
+.route-view:not(.route-view--detail)>main>:not(.hero):not(.inner-hero):not(.about-layout) { animation:primary-content-enter 1.1s .1s cubic-bezier(.22,1,.36,1) both; }
+.route-view:not(.route-view--detail)>main>.article-index:not(.hero):not(.inner-hero):not(.about-layout) { animation-duration:1.25s; }
+.route-view:not(.route-view--detail)>main>.about-layout { animation:about-content-reveal .67s .1s ease-out both; }
+
+.article-card,.poem-card,.music-tabs { animation:content-rise .56s .08s cubic-bezier(.22,1,.36,1) both; }
+.main-nav a,.icon-button,.outline-button,.section-heading>a { transition:color .22s ease,background .22s ease,border-color .22s ease,transform .22s ease,box-shadow .22s ease; }
+.main-nav a:hover,.icon-button:hover,.section-heading>a:hover { transform:translateY(-1px); }
+.outline-button:hover { transform:translateY(-2px); box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 22%,transparent); }
