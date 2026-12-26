@@ -3,6 +3,7 @@ import type { CSSProperties, ImgHTMLAttributes, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "@phosphor-icons/react/X";
 import { useModalFocus } from "./useModalFocus.ts";
+import { responsiveImageDimensions } from "./responsiveImages.ts";
 import { useResponsiveImage } from "./useResponsiveImage.ts";
 
 interface ZoomableImageProps {
@@ -36,6 +37,15 @@ export function ZoomableImage({
   const [closing, setClosing] = useState(false);
   const [failed, setFailed] = useState(false);
   const responsiveImage = useResponsiveImage(src, sizes);
+  const dimensions = responsiveImageDimensions(src);
+  const imageStyle: CSSProperties | undefined = dimensions
+    ? {
+      "--image-width": `${dimensions.width}px`,
+      "--image-ratio": String(dimensions.width / dimensions.height),
+      aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+      ...style,
+    } as CSSProperties
+    : style;
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -81,7 +91,7 @@ export function ZoomableImage({
       disabled={failed}
       aria-label={triggerAriaLabel || `放大查看${alt ? `：${alt}` : "图片"}`}
     >
-      {triggerContent || (failed ? <span className="article-image-error">图片地址无效，请返回编辑区重新插入图片。</span> : <img className={className} {...responsiveImage} alt={alt} style={style} loading={loading} decoding="async" onError={() => setFailed(true)} />)}
+      {triggerContent || (failed ? <span className="article-image-error">图片地址无效，请返回编辑区重新插入图片。</span> : <img className={className} {...responsiveImage} {...(dimensions ? { width: dimensions.width, height: dimensions.height } : {})} alt={alt} style={imageStyle} loading={loading} decoding="async" onError={() => setFailed(true)} />)}
       {caption && <span className="article-image-caption">{caption}</span>}
     </button>
     {open && createPortal(

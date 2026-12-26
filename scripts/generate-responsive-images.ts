@@ -627,6 +627,14 @@ export { chunkResponsiveEntries, responsiveImageChunkMap };
  * generated files are disposable build artifacts and never replace it.
  *
  */
+export function orientedImageDimensions(metadata: { width?: number; height?: number; orientation?: number }): { width?: number; height?: number } {
+  const { width, height, orientation } = metadata;
+  if (width && height && (orientation === 5 || orientation === 6 || orientation === 7 || orientation === 8)) {
+    return { width: height, height: width };
+  }
+  return { width, height };
+}
+
 export async function generateResponsiveImages({
   check = false,
   manifestOnly = false,
@@ -663,8 +671,7 @@ export async function generateResponsiveImages({
     if (!extension) continue;
     const sourceBuffer = await readFile(sourcePath);
     const metadata = await sharp(sourceBuffer).metadata();
-    const imageWidth = metadata.width;
-    const imageHeight = metadata.height;
+    const { width: imageWidth, height: imageHeight } = orientedImageDimensions(metadata);
     if (!imageWidth || !imageHeight || (metadata.pages !== undefined && metadata.pages > 1)) continue;
     const sourceHash = createHash("sha256").update(sourceBuffer).digest("hex");
     const digest = createHash("sha256").update(encoderFingerprint).update(sourceBuffer).digest("hex").slice(0, 12);

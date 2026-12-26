@@ -6,7 +6,25 @@ interface EntryMetadata {
   key?: string;
   source: string;
   body: string;
+  raw?: string;
   responsiveImages?: unknown;
+}
+
+declare global {
+  interface Window {
+    __fonscapeEntryPreload?: {
+      path: string;
+      promise: Promise<Response>;
+    };
+  }
+}
+
+function consumePreloadedEntryResponse(path: string): Promise<Response> | null {
+  if (typeof window === "undefined") return null;
+  const preload = window.__fonscapeEntryPreload;
+  if (!preload || preload.path !== path) return null;
+  delete window.__fonscapeEntryPreload;
+  return preload.promise;
 }
 
 import friends from "./friends.json" with { type: "json" };
@@ -40,8 +58,16 @@ function entryPath(type: string, key: string) {
   return `${basePath}entries/${encodeURIComponent(type)}/${encodedKey}.json`;
 }
 
-async function fetchJson<T>(path: string, label: string): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+async function fetchJson<T>(path: string, label: string, preloaded?: Promise<Response> | null): Promise<T> {
+  let response: Response | null = null;
+  if (preloaded) {
+    try {
+      response = await preloaded;
+    } catch {
+      response = null;
+    }
+  }
+  if (!response) response = await fetch(path, { headers: { Accept: "application/json" } });
   if (!response.ok) {
     const error = Object.assign(new Error(`${label}加载失败：${response.status}。`), { status: response.status });
     throw error;
@@ -128,9 +154,10 @@ export function loadContentEntry(type: string, key: string, parser: ContentParse
   const normalizedKey = String(key);
   const cacheKey = `${type}:${normalizedKey}`;
   return cachedRequest(entryRequests, cacheKey, async () => {
+    const metadataPath = entryPath(type, normalizedKey);
     let metadata: EntryMetadata;
     try {
-      metadata = await fetchJson<EntryMetadata>(entryPath(type, normalizedKey), `${type} 内容`);
+      metadata = await fetchJson<EntryMetadata>(metadataPath, `${type} 内容`, consumePreloadedEntryResponse(metadataPath));
     } catch (error) {
       if ((error as { status?: number } | null)?.status === 404) return null;
       throw error;
@@ -139,13 +166,21 @@ export function loadContentEntry(type: string, key: string, parser: ContentParse
       throw new Error(`${type} 内容 metadata 无效。`);
     }
     registerResponsiveImages(metadata.responsiveImages);
-    const response = await fetch(metadata.body, { headers: { Accept: "text/markdown, text/plain" } });
-    if (!response.ok) throw new Error(`${type} 内容正文加载失败：${response.status}。`);
-    const source = await response.text();
-    if (typeof parser !== "function") return Object.freeze({ ...metadata, content: source });
+    let source: string;
+    if (typeof metadata.raw === "string") {
+      source = metadata.raw;
+    } else {
+      const response = await fetch(metadata.body, { headers: { Accept: "text/markdown, text/plain" } });
+      if (!response.ok) throw new Error(`${type} 内容正文加载失败：${response.status}。`);
+      source = await response.text();
+    }
+    if (typeof parser !== "function") {
+      const { raw: _raw, ...rest } = metadata;
+      return Object.freeze({ ...rest, content: source });
+    }
     const entry = parser(metadata.source, source);
     if (keyFor[type]?.(entry) !== normalizedKey) throw new Error(`${type} 内容 metadata 与正文不一致。`);
-    const { key: _key, source: _source, body: _body, ...lightweight } = metadata;
+    const { key: _key, source: _source, body: _body, raw: _raw, ...lightweight } = metadata;
     return Object.freeze({ ...lightweight, ...entry });
   });
 }

@@ -75,6 +75,44 @@ A["$$E=mc^2$$"] -->|"$$\sqrt{x}$$"| B["$$\begin{bmatrix}1 & 2 \\\\ 3 & 4\end{bma
     assert.ok(plainDiagram, document.getElementById("root").textContent);
     assert.equal(plainDiagram.querySelectorAll("g.edgeLabel").length, 0, "empty edge labels are removed from plain flowcharts");
     assert.equal(plainDiagram.querySelector("g.node rect")?.getAttribute("rx"), "12");
+
+    const { mermaidNeedsThemeRerender } = await server.ssrLoadModule("/src/components/ArticleBodyFeatures.tsx");
+    assert.equal(mermaidNeedsThemeRerender("flowchart LR\nA-->B"), false);
+    assert.equal(mermaidNeedsThemeRerender("%% comment\ngraph TB\nA-->B"), false);
+    assert.equal(mermaidNeedsThemeRerender("sequenceDiagram\nA->>B: hi"), false);
+    assert.equal(mermaidNeedsThemeRerender("pie\n\"A\": 10"), true);
+    assert.equal(mermaidNeedsThemeRerender("gitGraph\ncommit"), true);
+
+    const mermaidMod = (await import("mermaid")).default;
+    const origRender = mermaidMod.render.bind(mermaidMod);
+    let renderCalls = 0;
+    mermaidMod.render = async (...args) => { renderCalls += 1; return origRender(...args); };
+    try {
+      const themedSource = String.raw`flowchart LR
+A["` + "`**标题**\n描述`" + String.raw`"] -->|"$$\sqrt{x}$$"| B[终点]`;
+      await act(async () => root.render(createElement(MermaidDiagram, { key: themedSource, source: themedSource })));
+      const themedDeadline = Date.now() + 15000;
+      while (!document.querySelector(".mermaid-diagram--ready, .mermaid-diagram--error") && Date.now() < themedDeadline) {
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+      }
+      assert.ok(document.querySelector(".mermaid-diagram--ready"), document.getElementById("root").textContent);
+      assert.equal(document.querySelector(".fonscape-rich-label, .fonscape-katex-edge"), null, "Mermaid layout must not depend on post-render class tagging");
+      const themedStyle = document.querySelector(".mermaid-diagram--ready svg style")?.textContent || "";
+      assert.match(themedStyle, /\.node\.default \.label:not\(\[style\*="color"\]\) \.nodeLabel:has\(strong\)/u, "rich node labels must be styled at Mermaid measurement time");
+      assert.match(themedStyle, /\.node\.default \.label:not\(\[style\*="color"\]\) \.nodeLabel strong/u, "bold headings inside rich node labels must be styled at Mermaid measurement time");
+      assert.match(themedStyle, /\.edgeLabel:not\(:has\(\.katex\)\) \.labelBkg/u, "ordinary edge label pills must match at Mermaid measurement time");
+      assert.match(themedStyle, /\.edgeLabel,\s*#[^\s]+\s+\.edgeLabel p,\s*#[^\s]+\s+\.labelBkg\s*\{\s*background-color:\s*transparent;\s*\}/u, "edgeLabel and edgeLabel p must override Mermaid's opaque #fffafd background inside #id scope");
+      assert.match(themedStyle, /\.node \.katex path,\s*#[^\s]+\s+\.edgeLabel \.katex path\s*\{\s*fill:\s*currentColor;\s*stroke:\s*currentColor;\s*\}/iu, "KaTeX SVG paths must inherit currentColor inside #id scope");
+      assert.match(themedStyle, /\.node\.default\s+\.label-container\s+path/u, "compound node shapes (such as stadium nodes) must inherit theme CSS variables inside #id scope");
+      assert.equal(renderCalls, 1);
+      await act(async () => {
+        document.documentElement.dataset.theme = "dark";
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      assert.equal(renderCalls, 1, "flowchart must switch via CSS variables without re-rendering Mermaid");
+    } finally {
+      mermaidMod.render = origRender;
+    }
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();
@@ -173,6 +211,113 @@ test("Mermaid SVG retains diagram styling, geometry and safe references", async 
   } finally {
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
+    dom.window.close();
+  }
+});
+
+test("ZoomableImage reserves dimensions only for known local images and keeps lightbox on original src", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  const originals = new Map();
+  for (const [key, value] of Object.entries({
+    window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const server = await createServer({
+    configFile: false, appType: "custom", optimizeDeps: { noDiscovery: true },
+    esbuild: { jsx: "automatic" }, server: { middlewareMode: true, ws: false, watch: null },
+  });
+  let root;
+  try {
+    const { registerResponsiveImages } = await server.ssrLoadModule("/src/responsiveImages.ts");
+    const { ZoomableImage } = await server.ssrLoadModule("/src/ZoomableImage.tsx");
+    registerResponsiveImages({
+      "/assets/reserved-demo.jpg": {
+        width: 1200,
+        height: 800,
+        candidates: [
+          { src: "/fonscape/generated-images/reserved-demo-w640.webp", width: 640 },
+          { src: "/assets/reserved-demo.jpg", width: 1200 },
+        ],
+      },
+    });
+    root = createRoot(document.getElementById("root"));
+    await act(async () => root.render(createElement("div", null,
+      createElement(ZoomableImage, { src: "/assets/reserved-demo.jpg", alt: "local", triggerClassName: "article-inline-image" }),
+      createElement(ZoomableImage, { src: "https://example.com/ext.jpg", alt: "remote", triggerClassName: "article-inline-image" }),
+    )));
+    const imgs = [...document.querySelectorAll("img")];
+    assert.equal(imgs[0].getAttribute("width"), "1200");
+    assert.equal(imgs[0].getAttribute("height"), "800");
+    assert.equal(imgs[0].style.getPropertyValue("--image-width"), "1200px");
+    assert.equal(imgs[0].style.getPropertyValue("--image-ratio"), "1.5");
+    assert.equal(imgs[0].style.aspectRatio, "1200 / 800");
+    assert.equal(imgs[0].getAttribute("loading"), "lazy");
+    assert.equal(imgs[1].hasAttribute("width"), false);
+    assert.equal(imgs[1].hasAttribute("height"), false);
+    await act(async () => document.querySelector("button.zoomable-image-trigger").click());
+    assert.equal(document.querySelector(".image-lightbox img").getAttribute("src"), "/assets/reserved-demo.jpg");
+  } finally {
+    if (root) await act(async () => root.unmount());
+    await server.close();
+    dom.window.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
+
+test("article heading scroller corrects layout shifts and stops on user scroll intent", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM('<!doctype html><div class="article-prose"><h2 id="end">End</h2></div>', { pretendToBeVisual: true });
+  const originals = new Map();
+  let resizeCallback = null;
+  for (const [key, value] of Object.entries({
+    window: dom.window, document: dom.window.document,
+    getComputedStyle: () => ({ scrollMarginTop: "90px" }),
+    ResizeObserver: class { constructor(cb) { resizeCallback = cb; } observe() {} disconnect() {} },
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  let targetDocTop = 500;
+  const scrollCalls = [];
+  const heading = dom.window.document.getElementById("end");
+  heading.scrollIntoView = () => { dom.window.scrollY = targetDocTop - 90; };
+  heading.getBoundingClientRect = () => ({ top: targetDocTop - dom.window.scrollY });
+  dom.window.scrollTo = ({ top, behavior }) => { scrollCalls.push({ top, behavior }); dom.window.scrollY = top; };
+  dom.window.matchMedia = () => ({ matches: true });
+  Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 800 });
+  Object.defineProperty(dom.window.document.documentElement, "scrollHeight", { configurable: true, value: 5000 });
+  dom.window.requestAnimationFrame = (cb) => { cb(); return 1; };
+  dom.window.cancelAnimationFrame = () => {};
+  try {
+    const { createArticleHeadingScroller } = await import("../src/articleOutlineScroll.ts");
+    const scroller = createArticleHeadingScroller();
+    // Case 1: no shift -> zero corrective scrolls.
+    scroller.scrollToHeading("end");
+    assert.equal(scrollCalls.length, 0);
+    scroller.cancel();
+    // Case 2: layout shifts after jump -> adjusts once to keep heading at 90px.
+    targetDocTop = 500;
+    scroller.scrollToHeading("end");
+    targetDocTop = 900;
+    resizeCallback?.();
+    assert.deepEqual(scrollCalls, [{ top: 810, behavior: "instant" }]);
+    // Case 3: user wheel cancels any further correction.
+    dom.window.dispatchEvent(new dom.window.Event("wheel"));
+    targetDocTop = 1400;
+    resizeCallback?.();
+    assert.equal(scrollCalls.length, 1);
+  } finally {
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
     dom.window.close();
   }
 });

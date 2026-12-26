@@ -11,6 +11,7 @@ import {
   isLocalRasterSource,
   loadResponsiveImageCache,
   MAX_RESPONSIVE_VARIANT_BYTES,
+  orientedImageDimensions,
   RESPONSIVE_VARIANT_TARGET_BYTES,
   renderResponsiveVariant,
   renderResponsiveVariantBuffer,
@@ -22,7 +23,7 @@ import {
   shouldKeepResponsiveVariant,
   sourceAssetPath,
 } from "../scripts/generate-responsive-images.ts";
-import { registerResponsiveImages, responsiveImageProps, responsiveImageUrl } from "../src/responsiveImages.ts";
+import { registerResponsiveImages, responsiveImageDimensions, responsiveImageProps, responsiveImageUrl } from "../src/responsiveImages.ts";
 
 test("Markdown image discovery includes rendered local rasters and ignores code or remote sources", () => {
   const markdown = [
@@ -176,6 +177,42 @@ test("content-provided metadata gives img a derivative src synchronously", () =>
     srcSet: "/fonscape/generated-images/registered-small.webp 640w, /fonscape/generated-images/registered-large.webp 1600w",
     sizes: "100vw",
   });
+  assert.deepEqual(responsiveImageDimensions("/assets/registered.jpg"), { width: 1800, height: 1200 });
+  assert.equal(responsiveImageDimensions("/assets/unknown.jpg"), null);
+});
+
+test("EXIF rotated images report displayed dimensions after orientation normalization", async () => {
+  assert.deepEqual(orientedImageDimensions({ width: 1600, height: 900, orientation: 6 }), { width: 900, height: 1600 });
+  assert.deepEqual(orientedImageDimensions({ width: 1600, height: 900, orientation: 8 }), { width: 900, height: 1600 });
+  assert.deepEqual(orientedImageDimensions({ width: 1600, height: 900, orientation: 1 }), { width: 1600, height: 900 });
+  const fixtureId = `${process.pid}-${Date.now()}`;
+  const rotatedSource = `/assets/exif-rotated-${fixtureId}.jpg`;
+  const rotatedPath = resolve("public", rotatedSource.slice(1));
+  const cacheDirectory = await mkdtemp(join(resolve("."), ".responsive-image-exif-cache-"));
+  const generatedDirectory = await mkdtemp(join(resolve("public"), ".responsive-image-exif-out-"));
+  const manifestDirectory = await mkdtemp(join(resolve("."), ".responsive-image-exif-manifest-"));
+  try {
+    const buffer = await sharp({ create: { width: 1200, height: 600, channels: 3, background: "#c882a8" } })
+      .jpeg({ quality: 92 })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    await writeFile(rotatedPath, buffer);
+    await generateResponsiveImages({
+      cacheDirectory,
+      generatedDirectory,
+      manifestDirectory,
+      sourceTargets: { criticalSources: new Set(), targets: new Map([[rotatedSource, new Set(["detail"])]]) },
+    });
+    const manifest = JSON.parse(await readFile(join(manifestDirectory, "responsive-images-build.json"), "utf8"));
+    assert.equal(manifest[rotatedSource].width, 600);
+    assert.equal(manifest[rotatedSource].height, 1200);
+    assert.equal(manifest[rotatedSource].candidates.at(-1).width, 600);
+  } finally {
+    await rm(rotatedPath, { force: true });
+    await rm(cacheDirectory, { recursive: true, force: true });
+    await rm(generatedDirectory, { recursive: true, force: true });
+    await rm(manifestDirectory, { recursive: true, force: true });
+  }
 });
 
 test("read-only checks can size a missing candidate without writing it", async () => {

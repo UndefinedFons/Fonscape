@@ -80,8 +80,12 @@ test("generated pages, home, search and detail share resolved music metadata wit
   assert.equal(search.find((entry) => entry.slug === "albums/blocks").note, "旋律🎵".repeat(53) + "旋…");
   assert.equal(search.find((entry) => entry.slug === "albums/titledblocks").note, "手记标题");
   for (const slug of ["blocks", "titledblocks"]) {
-    assert.equal(pages.find((entry) => entry.slug === slug).firstParagraph, "");
-    assert.equal((await read(`entries/music/albums/${slug}.json`)).includes(longBody), false, "listing metadata excludes the complete note body");
+    const pageEntry = pages.find((entry) => entry.slug === slug);
+    assert.equal(pageEntry.firstParagraph, "");
+    assert.equal(JSON.stringify(pageEntry).includes(longBody), false, "listing pages exclude the complete note body");
+    const detailMeta = JSON.parse(await read(`entries/music/albums/${slug}.json`));
+    delete detailMeta.raw;
+    assert.equal(JSON.stringify(detailMeta).includes(longBody), false, "detail metadata fields exclude the complete note body");
   }
   assert.equal(filterSearchItems(search, "music", metadata.sourceTitle).length, 7);
   assert.ok(search.every((entry) => entry.meta === "专辑"));

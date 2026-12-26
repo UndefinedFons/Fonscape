@@ -8,7 +8,8 @@ import {
   parsePostMetadata,
 } from "../src/content/frontmatter.ts";
 import { getHomeContent } from "../src/pages/homeContent.ts";
-import { authorProfile, siteConfig } from "../src/siteConfig.ts";
+import { authorProfile, navItems, siteConfig } from "../src/siteConfig.ts";
+import { getSectionAvailability } from "../src/sectionAvailability.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalogPath = join(root, "scripts", "vendor", "google-fonts.css");
@@ -35,6 +36,7 @@ function codePoints(value: string): Set<number | undefined> {
 }
 
 async function criticalContentSources(files: string[]): Promise<{ noto: string; zen: string }> {
+  const sections = getSectionAvailability(siteConfig);
   const posts: PostMetadata[] = [];
   const poems: PoemMetadata[] = [];
   const music: MusicReviewMetadata[] = [];
@@ -42,13 +44,15 @@ async function criticalContentSources(files: string[]): Promise<{ noto: string; 
     const source = await readFile(path, "utf8");
     const sourcePath = relative(root, path).replaceAll("\\", "/");
     if (sourcePath.startsWith("src/content/posts/")) posts.push(parsePostMetadata(sourcePath, source));
-    else if (sourcePath.startsWith("src/content/poems/")) poems.push(parsePoemMetadata(sourcePath, source));
-    else if (sourcePath.startsWith("src/content/music/")) music.push(parseMusicReviewMetadata(sourcePath, source));
+    else if (sections.poems && sourcePath.startsWith("src/content/poems/")) poems.push(parsePoemMetadata(sourcePath, source));
+    else if (sections.music && sourcePath.startsWith("src/content/music/")) music.push(parseMusicReviewMetadata(sourcePath, source));
   }
-  const resolvedMusic: MusicReviewMetadata[] = await readFile(join(root, "public/fonscape/content/pages/music/0.json"), "utf8").then(JSON.parse).catch((error) => {
-    if (error.code === "ENOENT") return music;
-    throw error;
-  });
+  const resolvedMusic: MusicReviewMetadata[] = sections.music
+    ? await readFile(join(root, "public/fonscape/content/pages/music/0.json"), "utf8").then(JSON.parse).catch((error) => {
+      if (error.code === "ENOENT") return music;
+      throw error;
+    })
+    : [];
   const musicReviews = Object.fromEntries((["songs", "albums", "playlists"] as const).map((section: MusicSection) => [
     section,
     resolvedMusic.filter((entry) => entry.section === section),
@@ -56,16 +60,16 @@ async function criticalContentSources(files: string[]): Promise<{ noto: string; 
   const { featuredPosts, recentPosts, latestPoems, latestMusic } = getHomeContent(posts, poems, musicReviews);
   const homePosts = [...new Set([...featuredPosts, ...recentPosts])];
   return {
-    noto: JSON.stringify({
-      posts: homePosts.map(({ title, category, excerpt, firstParagraph }) => ({ title, category, excerpt, firstParagraph })),
-      poems: latestPoems.map(({ title, previewLines }) => ({ title, previewLines })),
-      music: latestMusic.map(({ sourceTitle, sourceMeta }) => ({ sourceTitle, sourceMeta })),
-    }),
-    zen: JSON.stringify({
-      posts: homePosts.map(({ title }) => title),
-      poems: latestPoems.map(({ title }) => title),
-      music: latestMusic.map(({ sourceTitle }) => sourceTitle),
-    }),
+    noto: [
+      ...homePosts.flatMap(({ title, category, excerpt, firstParagraph }) => [title, category, excerpt || "", firstParagraph || ""]),
+      ...(sections.poems ? latestPoems.flatMap(({ title, previewLines }) => [title, ...previewLines.slice(0, 2)]) : []),
+      ...(sections.music ? latestMusic.flatMap(({ sourceTitle, sourceMeta }) => [sourceTitle, sourceMeta || ""]) : []),
+    ].join(""),
+    zen: [
+      ...homePosts.map(({ title }) => title),
+      ...(sections.poems ? latestPoems.map(({ title }) => title) : []),
+      ...(sections.music ? latestMusic.map(({ sourceTitle }) => sourceTitle) : []),
+    ].join(""),
   };
 }
 
@@ -92,27 +96,86 @@ function blockMatches(block: string, points: Set<number | undefined>): boolean {
   return !ranges || ranges.split(",").some((range) => rangeContainsCodePoint(range, points));
 }
 
+interface ParsedFontFace {
+  family: string;
+  style: string;
+  weight: string;
+  display: string;
+  src: string;
+  unicodeRange: string;
+}
+
+function parseFontFace(block: string): ParsedFontFace | null {
+  const family = block.match(/font-family:\s*([^;]+);/iu)?.[1]?.trim();
+  const style = block.match(/font-style:\s*([^;]+);/iu)?.[1]?.trim() || "normal";
+  const weight = block.match(/font-weight:\s*([^;]+);/iu)?.[1]?.trim();
+  const display = block.match(/font-display:\s*([^;]+);/iu)?.[1]?.trim() || "swap";
+  const src = block.match(/src:\s*([^;]+);/iu)?.[1]?.trim();
+  const unicodeRange = block.match(/unicode-range:\s*([^;]+);/iu)?.[1]?.trim() || "";
+  if (!family || !weight || !src) return null;
+  return { family, style, weight, display, src, unicodeRange };
+}
+
+function formatMinifiedFontFace(face: ParsedFontFace): string {
+  return `@font-face{font-family:${face.family};font-style:${face.style};font-weight:${face.weight};font-display:${face.display};src:${face.src};${face.unicodeRange ? `unicode-range:${face.unicodeRange};` : ""}}`;
+}
+
+export function coalesceVariableFontBlocks(blocks: readonly string[]): string[] {
+  const groups = new Map<string, { face: ParsedFontFace; weights: number[] }>();
+  const output: string[] = [];
+  for (const block of blocks) {
+    const face = parseFontFace(block);
+    if (!face || !/^\d+$/u.test(face.weight)) {
+      output.push(block);
+      continue;
+    }
+    const key = [face.family, face.style, face.display, face.src, face.unicodeRange].join("\0");
+    const numericWeight = Number.parseInt(face.weight, 10);
+    const existing = groups.get(key);
+    if (existing) {
+      if (!existing.weights.includes(numericWeight)) existing.weights.push(numericWeight);
+    } else {
+      groups.set(key, { face, weights: [numericWeight] });
+    }
+  }
+  for (const group of groups.values()) {
+    const sorted = [...group.weights].sort((left, right) => left - right);
+    const weight = sorted.length > 1 ? `${sorted[0]} ${sorted.at(-1)}` : String(sorted[0]);
+    output.push(formatMinifiedFontFace({ ...group.face, weight }));
+  }
+  return output;
+}
+
+const HOME_ZEN_UI_TEXT = "近期文章三行风与梦耳边正在发生暂无置顶文章暂无文章暂无小诗暂无音乐ARTICLE0123456789";
+const HOME_NOTO_UI_TEXT = "置顶阅读阅读全文置顶文章字文章小诗音乐浏览文章走进诗页走进音乐ABOUT ME LATEST ARTICLES SMALL POEMS MUSIC ROOM 本站已运行天小时分秒由驱动©·/-";
+
 async function renderFontStylesheets(): Promise<{ critical: string; full: string }> {
-  const [catalog, srcFiles, indexSource] = await Promise.all([
+  const [catalog, srcFiles] = await Promise.all([
     readFile(catalogPath, "utf8"),
     sourceFiles(join(root, "src")),
-    readFile(join(root, "index.html"), "utf8"),
   ]);
-  const criticalUiSources = await Promise.all([
-    "src/pages/HomePage.tsx",
-    "src/components/Header.tsx",
-    "src/components/Footer.tsx",
-    "src/components/PageHero.tsx",
-    "src/siteConfig.ts",
-  ].map((path) => readFile(join(root, path), "utf8")));
   const contentSources = await criticalContentSources(srcFiles);
-  const sharedSource = [indexSource, ...criticalUiSources, JSON.stringify({ home: siteConfig.home, author: {
-    name: authorProfile.name,
-    tagline: authorProfile.tagline,
-    introduction: authorProfile.introduction,
-  }, footer: siteConfig.footer })].join("\n");
-  const notoPoints = codePoints(`${sharedSource}\n${contentSources.noto}`);
-  const zenPoints = codePoints(`${sharedSource}\n${contentSources.zen}`);
+  const zenSource = [
+    siteConfig.home?.eyebrow || "",
+    siteConfig.home?.title || "",
+    siteConfig.home?.description || "",
+    authorProfile.name || "",
+    HOME_ZEN_UI_TEXT,
+    contentSources.zen,
+  ].join("");
+  const notoSource = [
+    siteConfig.title || "",
+    zenSource,
+    navItems.map(([, label]) => label).join(""),
+    authorProfile.tagline || "",
+    authorProfile.introduction || "",
+    siteConfig.footer?.owner || "",
+    siteConfig.footer?.themeName || "",
+    HOME_NOTO_UI_TEXT,
+    contentSources.noto,
+  ].join("");
+  const notoPoints = codePoints(notoSource);
+  const zenPoints = codePoints(zenSource);
   const blocks = [...catalog.matchAll(/@font-face\s*\{[\s\S]*?\}/gu)].map((match) => match[0]);
   if (!blocks.length) throw new Error("字体目录中没有 @font-face 声明。");
   const criticalBlocks = blocks.filter((block) => {
@@ -120,15 +183,17 @@ async function renderFontStylesheets(): Promise<{ critical: string; full: string
     if (block.includes("font-family: 'Zen Maru Gothic'") && block.includes("font-weight: 700;")) return blockMatches(block, zenPoints);
     return false;
   });
-  if (!criticalBlocks.some((block) => block.includes("font-family: 'Noto Sans SC'"))) {
+  const coalescedCritical = coalesceVariableFontBlocks(criticalBlocks);
+  const coalescedFull = coalesceVariableFontBlocks(blocks);
+  if (!coalescedCritical.some((block) => block.includes("Noto Sans SC"))) {
     throw new Error("字体目录未覆盖站点使用的 Noto Sans SC 字符。");
   }
-  if (!criticalBlocks.some((block) => block.includes("font-family: 'Zen Maru Gothic'"))) {
+  if (!coalescedCritical.some((block) => block.includes("Zen Maru Gothic"))) {
     throw new Error("字体目录未覆盖首页使用的 Zen Maru Gothic 字符。");
   }
   return {
-    critical: `${criticalBlocks.join("\n")}\n`,
-    full: catalog.endsWith("\n") ? catalog : `${catalog}\n`,
+    critical: `${coalescedCritical.join("\n")}\n`,
+    full: `${coalescedFull.join("\n")}\n`,
   };
 }
 

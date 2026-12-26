@@ -17,7 +17,62 @@
 .app-error-boundary-panel h1 { margin:10px 0 12px; font:600 clamp(25px,6vw,34px)/1.35 "Zen Maru Gothic",sans-serif; }
 .app-error-boundary-panel p { margin:0 auto 22px; color:var(--muted); font-size:13px; line-height:1.8; }
 .app-error-boundary-panel button { padding:10px 18px; border:1px solid var(--line); border-radius:999px; background:var(--accent); color:#fff; font:600 12px "Noto Sans SC",sans-serif; cursor:pointer; }
-.app-shell.theme-changing,.app-shell.theme-changing *,.app-shell.theme-changing *::before,.app-shell.theme-changing *::after { transition-property:background-color,color,border-color,box-shadow,fill,stroke,opacity!important; transition-duration:.52s!important; transition-timing-function:cubic-bezier(.22,1,.36,1)!important; }
+.app-shell.theme-changing,
+.app-shell.theme-changing :is(
+  .material-panel,.header-center,.main-nav,.header-actions,.article-outline.is-open,.article-outline.is-open nav,
+  .home-refresh-feature-empty,.home-refresh-profile,.home-refresh-section,.home-refresh-recent,
+  .home-refresh-news-card,.home-refresh-news-cover,.home-refresh-list>a,.home-music-card,.home-music-play,
+  .article-card,.article-card-media,.article-type-tabs,.article-type-indicator,.article-index-actions button,
+  .archive-controls button,.archive-return,.archive-timeline>a,.pagination button,
+  .poem-card,.poem-card-footer,.poem-page>article,.poem-lines,
+  .friend-card,.friend-card-avatar,.friend-card-meta,.friend-request,.friend-request input,
+  .friend-request-preview,.friend-request-preview pre,.friends-empty,
+  .about-channel,.about-portrait>img,.music-stage,.music-stage-art,.music-play-primary,
+  .music-stage-controls,.music-listening-note,.music-mini-player__card,
+  .series-navigation,.series-navigation>header,.series-navigation>div>*,
+  .search-dialog,.settings-dialog,.account-dialog,.article-filter-dialog,.search-input-wrap,
+  .search-scopes,.search-results,.search-result,.settings-toggle,.settings-toggle>i,.settings-toggle>i>span,
+  .community-input,.comment-composer textarea,.comment-composer--reply,.comments-heading-icon,
+  .comment-replies-toggle,.author-badge,.account-mode-tabs,.account-comment-list a,.account-reply-list>a,
+  .article-tags a,.article-music-player,.article-music-toggle,.article-cover,footer,.community-account-notice
+),
+.app-shell.theme-changing :is(.article-index--archive,.search-scopes,.account-mode-tabs)::before {
+  transition-property:background-color,color,border-color,outline-color,box-shadow!important;
+  transition-duration:.52s!important;
+  transition-timing-function:cubic-bezier(.22,1,.36,1)!important;
+}
+.app-shell.theme-changing :is(
+  .main-nav a,.nav-active-indicator,.icon-button,.article-outline.is-open nav button,.back-button,
+  .eyebrow,.category,.post-meta,.article-lede,.about-channel-icon,
+  .home-refresh-profile-heading small,.home-refresh-profile-heading em,.home-refresh-profile>p,
+  .home-refresh-stats small,.home-refresh-section-heading small,.home-refresh-section-heading>a,
+  .home-refresh-news-meta small,.home-refresh-news-meta time,.home-refresh-news-copy>p,
+  .home-refresh-news-foot small,.home-refresh-news-foot em,
+  .article-card p,.article-card-excerpt,.poem-card p,.poem-card time,.poem-card-stats,.poem-card-link,.poem-note,
+  .friend-card-description em,.friend-card-owner,.about-profile-copy>p,.about-interest-list,
+  .about-story>header p,.about-story .prose-block p,
+  .comments-heading small,.comments-heading>span,.comment-login-prompt p,.comment-composer-head,.comment-composer-foot>span
+),
+.app-shell.theme-changing .inner-hero::after,
+.app-shell.theme-changing :is(.about-story,.header-center.has-article-reading-progress,footer)::before {
+  transition-property:color,background-color,border-color!important;
+  transition-duration:.52s!important;
+  transition-timing-function:cubic-bezier(.22,1,.36,1)!important;
+}
+.app-shell.theme-changing .article-prose>[data-theme-visible],
+.app-shell.theme-changing .article-prose>h2[data-theme-visible]::after,
+.app-shell.theme-changing .article-prose>[data-theme-visible]>:is(header,div),
+.app-shell.theme-changing .article-prose>[data-theme-visible] :is(a,code,h2,h2::after,.article-section-number,blockquote.article-callout,blockquote.article-callout>header,blockquote.article-callout>div,.article-table-wrap,th,td,tr,.mermaid-diagram--ready,.article-image-caption,.article-inline-image img) {
+  transition-property:color,background-color,border-color,box-shadow!important;
+  transition-duration:.52s!important;
+  transition-timing-function:cubic-bezier(.22,1,.36,1)!important;
+}
+.app-shell.theme-changing .comment-thread[data-theme-visible],
+.app-shell.theme-changing .comment-thread[data-theme-visible] :is(.comment-main>header time,.comment-main>header small,.comment-reply-to,.comment-actions button,.comment-replies-toggle,.author-badge) {
+  transition-property:color,background-color,border-color!important;
+  transition-duration:.52s!important;
+  transition-timing-function:cubic-bezier(.22,1,.36,1)!important;
+}
 * { box-sizing: border-box; }
 html { scroll-behavior:smooth; }
 html,body,#root,.app-shell { max-width:100%; overflow-x:hidden; overscroll-behavior-x:none; }
@@ -351,10 +406,12 @@ button,input { font:inherit; } a { color:inherit; text-decoration:none; } button
 .rich-article a:hover,.rich-article a:focus-visible { color:color-mix(in srgb,var(--accent) 82%,var(--text)); background-size:100% 1px,100% 2px; }
 .rich-article hr { width:72%; height:1px; margin:3.4em auto; border:0; background:linear-gradient(90deg,transparent,var(--line) 22% 78%,transparent); }
 .article-prose>p:has(>.article-inline-image) { margin:2.5em 0; }
-.zoomable-image-trigger { position:relative; display:grid; justify-items:center; gap:10px; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:inherit; cursor:zoom-in; }
+.zoomable-image-trigger { position:relative; display:grid; grid-template-columns:minmax(0,1fr); justify-items:center; gap:10px; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:inherit; cursor:zoom-in; }
 .zoomable-image-trigger:focus-visible { outline:2px solid var(--accent); outline-offset:5px; border-radius:var(--radius); }
+.article-cover[width][height] { width:min(100%,var(--image-width,100%),calc(min(76vh,760px) * var(--image-ratio,1))); height:auto; }
 .article-inline-image { width:100%; }
-.article-inline-image img { width:auto; max-width:100%; max-height:min(78vh,820px); border-radius:18px; box-shadow:0 15px 42px color-mix(in srgb,var(--shadow-color) 78%,transparent); }
+.article-inline-image img { width:auto; max-width:100%; height:auto; max-height:min(78vh,820px); border-radius:18px; box-shadow:0 15px 42px color-mix(in srgb,var(--shadow-color) 78%,transparent); }
+.article-inline-image img[width][height] { width:min(100%,var(--image-width,100%),calc(min(78vh,820px) * var(--image-ratio,1))); height:auto; }
 .article-inline-image.is-broken { width:100%; min-height:96px; display:grid; place-items:center; padding:18px; border:1px dashed color-mix(in srgb,#c14b70 46%,var(--line)); border-radius:14px; background:color-mix(in srgb,#c14b70 6%,var(--surface)); cursor:default; }
 .article-image-error { color:#a83c5f; font-size:12px; text-align:center; }
 .article-image-caption { color:var(--muted); font-size:12px; line-height:1.6; text-align:center; }
@@ -594,4 +651,4 @@ footer::before { content:""; position:absolute; top:0; left:50%; width:min(1180p
 @media (prefers-reduced-motion:reduce) {
   .article-grid .article-card,.paginated-view { animation:none; transition:none; }
 }
-@media (prefers-reduced-motion:reduce) { *,.dialog-skeleton-line::after,.dialog-skeleton-block::after,.community-skeleton i::after { scroll-behavior:auto!important; transition:none!important; animation:none!important; } .footer-theme-link::after,.app-shell.theme-changing,.app-shell.theme-changing *,.app-shell.theme-changing *::before,.app-shell.theme-changing *::after { transition:none!important; } }
+@media (prefers-reduced-motion:reduce) { *,.dialog-skeleton-line::after,.dialog-skeleton-block::after,.community-skeleton i::after { scroll-behavior:auto!important; transition:none!important; animation:none!important; } .footer-theme-link::after,.app-shell.theme-changing,.app-shell.theme-changing *,.app-shell.theme-changing *::before,.app-shell.theme-changing *::after,.global-glass-veil::before,.global-glass-veil::after { transition:none!important; } }

@@ -5,6 +5,7 @@ import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { isMermaidEngineChunkName } from "./chunk-size-warning.ts";
 import { MAX_RESPONSIVE_VARIANT_BYTES } from "./generate-responsive-images.ts";
+import { extractRoutePreloadConfig } from "../vite.config.mjs";
 
 type JavaScriptAsset = { path: string; gzip: number };
 type ViteManifestChunk = { file: string; imports?: string[]; isEntry?: boolean };
@@ -91,9 +92,19 @@ export function checkPerformanceBudget(): void {
   const preloadImageUrls = [...html.matchAll(/<link\b[^>]*\brel="preload"[^>]*\bas="image"[^>]*>/giu)]
     .map((match) => match[0].match(/\bhref="([^"]+)"/iu)?.[1])
     .filter((url): url is string => Boolean(url));
-  const responsiveImageUrls = [...html.matchAll(/\bimagesrcset="([^"]+)"/giu)]
-    .flatMap((match) => match[1].split(",").map((candidate) => candidate.trim().split(/\s+/u)[0]))
+  const routePreloadConfig = extractRoutePreloadConfig(html) as { routes?: Record<string, Array<{ href: string; srcset?: string }>> } | null;
+  const routePreloadHomeUrls = (routePreloadConfig?.routes?.home || []).map((item) => item.href).filter(Boolean);
+  const routePreloadAllUrls = Object.values(routePreloadConfig?.routes || {}).flat().map((item) => item.href).filter(Boolean);
+  const routePreloadSrcsetUrls = Object.values(routePreloadConfig?.routes || {})
+    .flat()
+    .flatMap((item) => (item.srcset || "").split(",").map((candidate) => candidate.trim().split(/\s+/u)[0]))
     .filter(Boolean);
+  const responsiveImageUrls = [
+    ...[...html.matchAll(/\bimagesrcset="([^"]+)"/giu)]
+      .flatMap((match) => match[1].split(",").map((candidate) => candidate.trim().split(/\s+/u)[0]))
+      .filter(Boolean),
+    ...routePreloadSrcsetUrls,
+  ];
   if (scriptUrls.length !== 1) throw new Error(`首页入口脚本数量异常：${scriptUrls.length}。`);
   const entryStyleUrls = styleUrls;
   if (entryStyleUrls.length !== 1) throw new Error(`首页入口样式数量异常：${entryStyleUrls.length}。`);
@@ -141,7 +152,9 @@ export function checkPerformanceBudget(): void {
   if (fontStyleGzip > LOCAL_FONT_CSS_GZIP_LIMIT) failures.push(`本地字体 CSS gzip ${formatKiB(fontStyleGzip)} 超过 ${formatKiB(LOCAL_FONT_CSS_GZIP_LIMIT)}`);
   if (fullFontStyleGzip > FULL_FONT_CSS_GZIP_LIMIT) failures.push(`完整字体 CSS gzip ${formatKiB(fullFontStyleGzip)} 超过 ${formatKiB(FULL_FONT_CSS_GZIP_LIMIT)}`);
 
-  const highPriorityImages = preloadImageUrls.map((url) => ({ url, path: localAssetPath(url) }));
+  const highPriorityImages = [...new Set([...preloadImageUrls, ...routePreloadHomeUrls])].map((url) => ({ url, path: localAssetPath(url) }));
+  if (preloadImageUrls.length > 0) failures.push(`首页静态 HTML 不应无条件预加载图片：${preloadImageUrls.join("、")}`);
+  if (!routePreloadConfig) failures.push("缺少按路由注入图片预加载的脚本 data-fonscape-route-preload。");
   for (const image of highPriorityImages) {
     if (!image.path && /^https?:\/\//iu.test(image.url)) continue;
     if (!image.path || !existsSync(image.path)) {
@@ -150,6 +163,13 @@ export function checkPerformanceBudget(): void {
     }
     const bytes = statSync(image.path).size;
     if (bytes > HIGH_PRIORITY_IMAGE_LIMIT) failures.push(`首屏高优先级图片 ${image.url} 为 ${formatKiB(bytes)}，超过 ${formatKiB(HIGH_PRIORITY_IMAGE_LIMIT)}`);
+  }
+  for (const url of new Set(routePreloadAllUrls)) {
+    const path = localAssetPath(url);
+    if (!path && /^https?:\/\//iu.test(url)) continue;
+    if (!path || !existsSync(path)) {
+      failures.push(`找不到路由预加载图片：${url}`);
+    }
   }
   const generatedResponsiveImageUrls = new Set(responsiveImageUrls.filter((url) => url.startsWith("/fonscape/generated-images/")));
   for (const url of generatedResponsiveImageUrls) {

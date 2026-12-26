@@ -13,6 +13,7 @@ test("global glass keeps backdrop sampling stable while opacity transitions", as
 
   assert.match(backdropRule, /filter:var\(--glass-background-filter,none\)/u);
   assert.match(backdropRule, /transform:var\(--glass-background-transform,none\)/u);
+  assert.doesNotMatch(backdropRule, /var\(--bg\)/u);
   assert.match(enabledRule, /opacity:var\(--glass-image-opacity\)/u);
   assert.doesNotMatch(enabledRule, /(?:filter|transform):/u);
   assert.match(app, /dataset\.glassTransition = glassTransition/u);

@@ -24,6 +24,14 @@ export function responsiveImageCandidates(source: string | undefined) {
   return responsiveImage(source)?.candidates || [];
 }
 
+export function responsiveImageDimensions(source: string | undefined): { width: number; height: number } | null {
+  const image = responsiveImage(source);
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) || image.width <= 0 || image.height <= 0) {
+    return null;
+  }
+  return { width: image.width, height: image.height };
+}
+
 export function responsiveImageProps(source: string | undefined, sizes?: string) {
   const candidates = responsiveImageCandidates(source);
   const src = candidates[0]?.src || source;

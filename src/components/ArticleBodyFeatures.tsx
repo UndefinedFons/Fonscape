@@ -21,6 +21,35 @@ const ALERT_ICONS: Record<AlertType, PhosphorIcon> = {
   CAUTION: WarningCircle,
 };
 const MAX_MERMAID_SOURCE_LENGTH = 12000;
+const MAX_MERMAID_SVG_CACHE = 32;
+const mermaidSvgCache = new Map<string, string>();
+const CSS_THEMED_MERMAID_TYPES = /^\s*(?:flowchart|graph|sequenceDiagram)\b/mu;
+
+export function mermaidNeedsThemeRerender(source: string): boolean {
+  const firstLine = source.split(/\r?\n/u).find((line) => {
+    const trimmed = line.trim();
+    return trimmed && !trimmed.startsWith("%%");
+  }) || "";
+  return !CSS_THEMED_MERMAID_TYPES.test(firstLine);
+}
+
+function readCachedMermaidSvg(key: string): string | undefined {
+  const cached = mermaidSvgCache.get(key);
+  if (cached !== undefined) {
+    mermaidSvgCache.delete(key);
+    mermaidSvgCache.set(key, cached);
+  }
+  return cached;
+}
+
+function writeCachedMermaidSvg(key: string, svg: string): void {
+  if (mermaidSvgCache.has(key)) mermaidSvgCache.delete(key);
+  mermaidSvgCache.set(key, svg);
+  if (mermaidSvgCache.size > MAX_MERMAID_SVG_CACHE) {
+    const oldestKey = mermaidSvgCache.keys().next().value;
+    if (oldestKey !== undefined) mermaidSvgCache.delete(oldestKey);
+  }
+}
 interface MarkdownNode {
   type?: string;
   tagName?: string;
@@ -184,26 +213,26 @@ function getMermaidThemeVariables(theme: "dark" | "light") {
   };
 }
 
-function getMermaidBaseThemeCSS(theme: "dark" | "light"): string {
-  const clusterFill = theme === "dark"
-    ? "color-mix(in srgb, var(--surface-soft) 32%, transparent)"
-    : "color-mix(in srgb, var(--surface-soft) 52%, transparent)";
-  const nodeFill = theme === "dark"
-    ? "color-mix(in srgb, var(--surface-soft) 72%, var(--surface))"
-    : "color-mix(in srgb, var(--surface) 98%, #fff)";
-  const edgeLabelFill = theme === "dark"
-    ? "color-mix(in srgb, var(--surface) 96%, var(--surface-soft))"
-    : "var(--surface)";
-  const connectorColor = "color-mix(in srgb, var(--muted) 56%, var(--line))";
+function getMermaidBaseThemeCSS(): string {
   return `
-    .cluster > rect {
-      fill: ${clusterFill};
+    text {
+      fill: var(--text);
+    }
+    .label:not([style*="color"]),
+    .label:not([style*="color"]) text:not([fill]),
+    span:not([style*="color"]) {
+      color: var(--text);
+      fill: var(--text);
+    }
+    .cluster > rect, .cluster rect {
+      fill: var(--mermaid-cluster-fill);
       stroke: color-mix(in srgb, var(--line) 76%, transparent);
       stroke-width: 1px;
     }
     .cluster-label foreignObject, .cluster-label foreignObject > div {
       overflow: visible;
     }
+    .cluster text, .cluster span,
     .cluster-label text, .cluster-label span, .cluster-label p {
       fill: var(--muted);
       color: var(--muted);
@@ -211,15 +240,30 @@ function getMermaidBaseThemeCSS(theme: "dark" | "light"): string {
       font-weight: 600;
       letter-spacing: 0.02em;
     }
-    .node.default > rect.basic.label-container,
+    .node.default rect.basic.label-container,
+    .node.default .label-container path,
+    .node.default .label-container rect,
+    .node.default .label-container circle,
+    .node.default .label-container ellipse,
+    .node.default .label-container polygon,
     .node.default > circle,
     .node.default > ellipse,
     .node.default > polygon,
     .node.default > path,
+    .actor,
     rect.actor {
-      fill: ${nodeFill};
+      fill: var(--mermaid-node-fill);
       stroke: color-mix(in srgb, var(--line) 84%, transparent);
       stroke-width: 1px;
+    }
+    .node .collapsed-indicator {
+      fill: var(--line);
+    }
+    .node .collapsed-separator {
+      stroke: var(--line);
+    }
+    g rect.rect {
+      stroke: var(--line);
     }
     .node.default, g.actor {
       filter: drop-shadow(0 4px 12px color-mix(in srgb, var(--shadow-color) 50%, transparent));
@@ -228,6 +272,11 @@ function getMermaidBaseThemeCSS(theme: "dark" | "light"): string {
       font-size: 13px;
       font-weight: 500;
       line-height: 1.5;
+    }
+    .node.default .label:not([style*="color"]) .nodeLabel,
+    .node.default .label:not([style*="color"]) text:not([fill]) {
+      color: var(--text);
+      fill: var(--text);
     }
     .node.default .label:not([style*="color"]) .nodeLabel:has(strong),
     .node.default .label:not([style*="color"]) .nodeLabel:has(b) {
@@ -244,31 +293,42 @@ function getMermaidBaseThemeCSS(theme: "dark" | "light"): string {
       display: inline-block;
       margin-bottom: 2px;
     }
-    .flowchart-link, .edgePath .path, .messageLine0, .messageLine1 {
-      stroke: ${connectorColor};
+    .flowchart-link, .edgePath .path, .edgePaths .path, .messageLine0, .messageLine1 {
+      stroke: var(--mermaid-connector);
       stroke-width: 1.35px;
       stroke-linecap: round;
     }
     .edge-pattern-dotted, .flowchart-link.edge-pattern-dotted {
       stroke-dasharray: 5 4;
     }
-    #filled-head path, #arrowhead path, .flowchart .marker, .flowchart .marker path, .flowchart .arrowheadPath {
-      fill: ${connectorColor};
+    .marker, .marker.cross, [id$="-crosshead"] path {
+      fill: var(--mermaid-connector);
+      stroke: var(--mermaid-connector);
+    }
+    #filled-head path, #arrowhead path, [id$="-arrowhead"] path, .flowchart .marker, .flowchart .marker path, .flowchart .arrowheadPath {
+      fill: var(--mermaid-connector);
       stroke: none;
+    }
+    .root .anchor path {
+      fill: var(--mermaid-connector) !important;
+      stroke: var(--mermaid-connector);
+    }
+    .edgeLabel, .edgeLabel p, .labelBkg {
+      background-color: transparent;
     }
     .edgeLabel .labelBkg:empty, .edgeLabel .labelBkg:has(> .edgeLabel:empty) {
       display: none;
     }
     .edgeLabel:not(:has(.katex)) .labelBkg {
       display: inline-block;
-      background-color: ${edgeLabelFill};
+      background-color: var(--mermaid-edge-label-fill);
       border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
       border-radius: 999px;
       padding: 4px 14px;
       box-shadow: 0 2px 8px color-mix(in srgb, var(--shadow-color) 36%, transparent);
     }
     .edgeLabel:not(:has(.katex)) rect.background, .edgeLabel:not(:has(.katex)) rect {
-      fill: ${edgeLabelFill};
+      fill: var(--mermaid-edge-label-fill);
       stroke: color-mix(in srgb, var(--line) 80%, transparent);
       stroke-width: 1px;
       opacity: 0.98;
@@ -282,6 +342,43 @@ function getMermaidBaseThemeCSS(theme: "dark" | "light"): string {
       font-size: 11.5px;
       line-height: 1.35;
     }
+    .node .katex path, .edgeLabel .katex path {
+      fill: currentColor;
+      stroke: currentColor;
+    }
+    .flowchartTitleText, .sectionTitle, .sectionTitle > tspan {
+      fill: var(--text);
+    }
+    .icon-shape, .image-shape, .icon-shape p, .image-shape p {
+      background-color: var(--mermaid-node-fill);
+    }
+    .actor-man circle, .actor-man line {
+      fill: var(--mermaid-node-fill);
+      stroke: var(--line);
+    }
+    [id$="-sequencenumber"] {
+      fill: var(--muted);
+    }
+    text.actor, text.actor > tspan, .messageText, .noteText, .noteText > tspan, .labelText, .labelText > tspan, .loopText, .loopText > tspan {
+      fill: var(--text);
+      color: var(--text);
+    }
+    .actor-line, .loopLine {
+      stroke: var(--line);
+      fill: var(--line);
+    }
+    .note, rect.note, .labelBox, rect.activation0, rect.activation1, rect.activation2, .activation0, .activation1, .activation2 {
+      fill: var(--mermaid-card-surface);
+      stroke: var(--line);
+    }
+    div.mermaidTooltip {
+      background: var(--surface-soft);
+      border: 1px solid var(--line);
+      color: var(--text);
+    }
+    .sequenceNumber {
+      fill: var(--accent);
+    }
   `;
 }
 
@@ -289,15 +386,17 @@ function currentDocumentTheme(): "dark" | "light" {
   return typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
-function useDocumentTheme(): "dark" | "light" {
+function useDocumentTheme(enabled: boolean): "dark" | "light" {
   const [theme, setTheme] = useState(currentDocumentTheme);
   useEffect(() => {
+    if (!enabled) return undefined;
     const root = document.documentElement;
     const update = () => setTheme(currentDocumentTheme());
+    update();
     const observer = new MutationObserver(update);
     observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
-  }, []);
+  }, [enabled]);
   return theme;
 }
 
@@ -331,8 +430,8 @@ function renderMermaid(mermaid: Mermaid, id: string, source: string, theme: "dar
     if (mathLabels) await loadMermaidMathStyles(source);
     const mathThemeCSS = !mathLabels ? "" : horizontalFlowchart ? `
         .edgeLabel:has(.katex) .label { transform-box: fill-box; translate: 0 calc(-50% - 4px); }
-        .edgeLabel:has(.katex), .edgeLabel:has(.katex) .labelBkg { background: transparent; border: 0; box-shadow: none; padding: 0; }
-      ` : `.edgeLabel .labelBkg { background-color: ${themeVariables.edgeLabelBackground}; }`;
+        .edgeLabel:has(.katex), .edgeLabel:has(.katex) .labelBkg, .edgeLabel:has(.katex) p { background: transparent; border: 0; box-shadow: none; padding: 0; }
+      ` : `.edgeLabel:has(.katex) .labelBkg { background-color: var(--mermaid-edge-label-fill); }`;
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
@@ -343,7 +442,7 @@ function renderMermaid(mermaid: Mermaid, id: string, source: string, theme: "dar
       forceLegacyMathML: mathLabels,
       theme: "base",
       themeVariables,
-      themeCSS: `${getMermaidBaseThemeCSS(theme)}\n${mathThemeCSS}`,
+      themeCSS: `${getMermaidBaseThemeCSS()}\n${mathThemeCSS}`,
       flowchart: {
         useMaxWidth: true,
         htmlLabels: true,
@@ -368,30 +467,47 @@ function renderMermaid(mermaid: Mermaid, id: string, source: string, theme: "dar
  *
  */
 export function MermaidDiagram({ source }: { source: string }) {
-  const theme = useDocumentTheme();
+  const needsThemeRerender = mermaidNeedsThemeRerender(source);
+  const theme = useDocumentTheme(needsThemeRerender);
+  const effectiveTheme = needsThemeRerender ? theme : "light";
   const generatedId = useId().replace(/[^a-zA-Z0-9_-]/gu, "");
-  const [state, setState] = useState<{ status: "loading" | "ready" | "error"; svg: string }>({ status: "loading", svg: "" });
+  const [state, setState] = useState<{ status: "loading" | "ready" | "error"; svg: string }>(() => {
+    const cached = readCachedMermaidSvg(`${source}\0${effectiveTheme}`);
+    return cached ? { status: "ready", svg: cached } : { status: "loading", svg: "" };
+  });
   useEffect(() => {
     let active = true;
+    const cacheKey = `${source}\0${effectiveTheme}`;
     const render = async () => {
       if (source.length > MAX_MERMAID_SOURCE_LENGTH) {
         if (active) setState({ status: "error", svg: "" });
         return;
       }
+      const cached = readCachedMermaidSvg(cacheKey);
+      if (cached) {
+        if (active) setState({ status: "ready", svg: cached });
+        return;
+      }
       try {
         const mermaid = await loadMermaid();
-        const result = await renderMermaid(mermaid, `fonscape-mermaid-${generatedId}`, source, theme);
+        const result = await renderMermaid(mermaid, `fonscape-mermaid-${generatedId}`, source, effectiveTheme);
         const svg = sanitizeMermaidSvg(result?.svg);
         if (!svg) throw new Error("Mermaid SVG 无效。");
+        writeCachedMermaidSvg(cacheKey, svg);
         if (active) setState({ status: "ready", svg });
       } catch {
         if (active) setState({ status: "error", svg: "" });
       }
     };
+    const cached = readCachedMermaidSvg(cacheKey);
+    if (cached) {
+      setState({ status: "ready", svg: cached });
+      return undefined;
+    }
     setState((current) => current.status === "ready" ? current : { status: "loading", svg: "" });
     render();
     return () => { active = false; };
-  }, [generatedId, source, theme]);
+  }, [generatedId, source, effectiveTheme]);
 
   if (state.status === "ready") {
     return <div className="mermaid-diagram mermaid-diagram--ready" role="img" aria-label="Mermaid 图表" tabIndex={0} dangerouslySetInnerHTML={{ __html: state.svg }} />;

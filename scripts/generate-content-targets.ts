@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +82,7 @@ export const CONTENT_PAGE_CHUNK_SIZE = 50;
 export const CONTENT_INDEX_CHUNK_SIZE = 200;
 export const HOME_LATEST_LIMIT = 5;
 export const HOME_FEATURED_CHUNK_SIZE = 8;
+export const INLINE_ENTRY_RAW_GZIP_LIMIT = 40 * 1024;
 
 const parserByType: Record<string, ContentParser> = {
   post: parsePostMetadata,
@@ -411,8 +413,10 @@ export function buildContentDistribution(
     const pageChunks = chunkValues(metadata, CONTENT_PAGE_CHUNK_SIZE);
     pageChunks.forEach((chunk, index) => addJson(`pages/${encodeURIComponent(type)}/${index}.json`, chunk));
     metadata.forEach((entry, index) => {
-      addJson(`entries/${encodeURIComponent(type)}/${encodePath(entry.key)}.json`, entry);
       const record = pageOrdered[index];
+      const withRaw = { ...entry, raw: record.raw };
+      const inlineGzipBytes = gzipSync(`${JSON.stringify(withRaw)}\n`, { level: 9 }).byteLength;
+      addJson(`entries/${encodeURIComponent(type)}/${encodePath(entry.key)}.json`, inlineGzipBytes <= INLINE_ENTRY_RAW_GZIP_LIMIT ? withRaw : entry);
       files.set(`bodies/${encodeURIComponent(type)}/${record.name.replaceAll("\\", "/")}`, record.raw);
     });
     const facets = ordered.map((record) => contentFacet(type, record.entry, pageNumberByKey.get(contentKey(type, record.entry)) ?? 0));
