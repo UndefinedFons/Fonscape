@@ -110,6 +110,36 @@ A["` + "`**标题**\n描述`" + String.raw`"] -->|"$$\sqrt{x}$$"| B[终点]`;
         await new Promise((resolve) => setTimeout(resolve, 30));
       });
       assert.equal(renderCalls, 1, "flowchart must switch via CSS variables without re-rendering Mermaid");
+      await act(async () => root.render(createElement("div", { key: "duplicate-themed" },
+        createElement(MermaidDiagram, { key: "dup-1", source: themedSource }),
+        createElement(MermaidDiagram, { key: "dup-2", source: themedSource }),
+      )));
+      const dupDeadline = Date.now() + 15000;
+      while (
+        document.querySelectorAll(".mermaid-diagram--ready").length < 2
+        && !document.querySelector(".mermaid-diagram--error")
+        && Date.now() < dupDeadline
+      ) {
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+      }
+      assert.equal(document.querySelectorAll(".mermaid-diagram--ready").length, 2, document.getElementById("root").textContent);
+      const duplicateSvgs = [...document.querySelectorAll(".mermaid-diagram--ready > svg")];
+      assert.equal(duplicateSvgs.length, 2, "duplicate diagrams must render two root SVGs");
+      assert.ok(duplicateSvgs[0].id && duplicateSvgs[1].id && duplicateSvgs[0].id !== duplicateSvgs[1].id, "duplicate diagrams must have distinct root SVG IDs");
+      const markerIds = duplicateSvgs.map((svg) => [...svg.querySelectorAll("marker[id]")].map((node) => node.id));
+      assert.ok(markerIds[0].length > 0 && markerIds[1].length > 0, "duplicate flowcharts must emit marker definitions");
+      assert.deepEqual(markerIds[0].filter((id) => markerIds[1].includes(id)), [], "duplicate flowcharts must not share marker IDs");
+      const svgIds = duplicateSvgs.map((svg) => new Set([svg.id, ...[...svg.querySelectorAll("[id]")].map((node) => node.id)]));
+      for (const [index, svg] of duplicateSvgs.entries()) {
+        const refs = [...svg.querySelectorAll("*")].flatMap((el) =>
+          [...el.attributes].flatMap((attr) => [...attr.value.matchAll(/url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/gu)].map((match) => match[1])),
+        );
+        assert.ok(refs.length > 0, "duplicate flowcharts must retain internal url(#id) references");
+        for (const ref of refs) {
+          assert.ok(svgIds[index].has(ref), `url(#${ref}) must resolve inside its own SVG`);
+          assert.equal(svgIds[1 - index].has(ref), false, `url(#${ref}) must not collide with sibling SVG`);
+        }
+      }
     } finally {
       mermaidMod.render = origRender;
     }
