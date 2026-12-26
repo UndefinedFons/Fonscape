@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { insertCommentAtomically, reconcileRuntimeCounters } from "../functions/_lib/abuse.ts";
+import { insertCommentAtomically, insertCommentWithRateLimitsAtomically, reconcileRuntimeCounters } from "../functions/_lib/abuse.ts";
 import { onRequest } from "../functions/api/[[path]].ts";
 import { sha256 } from "../functions/_lib/community.ts";
 import { migratedDatabase, requestContext, seedUser } from "./helpers/runtime-database.mjs";
@@ -616,6 +616,41 @@ test("content stats query explicit generic targets without scanning comments", a
     assert.equal(queries.length, 1);
     assert.doesNotMatch(queries[0], /COUNT\(\*\).*comments/iu);
     assert.match(queries[0], /comment_target_usage/iu);
+  } finally {
+    await client.close();
+  }
+});
+
+test("administrator comments work with an empty rate-limit policy set", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now();
+    const userId = "admin-1";
+    const commentId = "admin-comment-1";
+    await seedUser(client, { id: userId, username: "siteadmin", nickname: "管理员", role: "admin", now });
+
+    const result = await insertCommentWithRateLimitsAtomically(db, {
+      id: commentId,
+      userId,
+      role: "admin",
+      target: { type: "post", slug: "site-about" },
+      body: "管理员评论",
+      requestHash: "admin-comment-request-hash",
+      now,
+      env: {},
+    }, []);
+
+    assert.equal(result.created, 1);
+    assert.equal(result.rateLimit, null);
+    assert.equal((await client.execute({
+      sql: "SELECT COUNT(*) AS count FROM comments WHERE id = ? AND user_id = ?",
+      args: [commentId, userId],
+    })).rows[0].count, 1);
+    assert.equal((await client.execute("SELECT COUNT(*) AS count FROM rate_limits")).rows[0].count, 0);
+    assert.equal((await client.execute({
+      sql: "SELECT status FROM comment_mutations WHERE id = ?",
+      args: [commentId],
+    })).rows[0].status, "completed");
   } finally {
     await client.close();
   }

@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { summarizeJavaScriptAssets } from "../scripts/check-performance-budget.ts";
+import {
+  dynamicJavaScriptLimit,
+  MAX_DYNAMIC_JAVASCRIPT_GZIP_LIMIT,
+  MERMAID_ENGINE_GZIP_LIMIT,
+  summarizeJavaScriptAssets,
+} from "../scripts/check-performance-budget.ts";
+import {
+  isKnownMermaidCircularChunkWarning,
+  isMermaidEngineChunkName,
+  mermaidChunkWarningPlugin,
+  ordinaryChunkSizeWarning,
+} from "../scripts/chunk-size-warning.ts";
 
 test("empty collection chunks reuse one settled request across interaction rerenders", async () => {
   const content = await import("../src/content/index.ts");
@@ -203,4 +214,27 @@ test("route preload script requires two-segment music slugs and guards rejected 
   assert.deepEqual(validMusic.fetched, ["/fonscape/content/entries/music/songs/demo.json"]);
   assert.equal(validMusic.preload?.path, "/fonscape/content/entries/music/songs/demo.json");
   assert.deepEqual(validMusic.unhandled, [], "aborted/offline preload fetch must not trigger unhandledRejection");
+});
+
+test("Mermaid chunk warnings and budgets remain scoped to Mermaid engine chunks", () => {
+  assert.equal(isMermaidEngineChunkName("mermaid-parser-chunk-FOHPRMQF"), true);
+  assert.equal(isMermaidEngineChunkName("mermaid-cytoscape"), true);
+  assert.equal(isMermaidEngineChunkName("mermaid-chunk-SHT3W25Y"), false);
+  assert.equal(isKnownMermaidCircularChunkWarning({ message: "Circular chunk: flowDiagram-HODETNUW -> mermaid-chunk-SHT3W25Y -> flowDiagram-HODETNUW. Please consider disabling the output.onlyExplicitManualChunks option." }), true);
+  assert.equal(isKnownMermaidCircularChunkWarning({ message: "Circular dependency: src/a.js -> src/b.js -> src/a.js" }), false);
+
+  const mermaid = { type: "chunk", name: "mermaid-parser-chunk-FOHPRMQF", fileName: "mermaid-parser-chunk-FOHPRMQF.js", code: "x".repeat(600_000) };
+  const ordinary = { type: "chunk", name: "article", fileName: "article.js", code: "x".repeat(600_000) };
+  const largerOrdinary = { ...ordinary, code: "x".repeat(675_001) };
+  assert.equal(ordinaryChunkSizeWarning(mermaid), null);
+  assert.match(ordinaryChunkSizeWarning(ordinary), /article\.js.*500 kB/u);
+  assert.equal(ordinaryChunkSizeWarning(largerOrdinary), null);
+
+  const warnings = [];
+  mermaidChunkWarningPlugin().generateBundle.call({ warn: (warning) => warnings.push(warning) }, {}, { mermaid, ordinary });
+  assert.deepEqual(warnings, [ordinaryChunkSizeWarning(ordinary)]);
+
+  assert.equal(dynamicJavaScriptLimit("/dist/assets/mermaid-parser-chunk-FOHPRMQF-BrckqHAO.js"), MERMAID_ENGINE_GZIP_LIMIT);
+  assert.equal(dynamicJavaScriptLimit("/dist/assets/mermaid-cytoscape-Bch-eiPH.js"), MERMAID_ENGINE_GZIP_LIMIT);
+  assert.equal(dynamicJavaScriptLimit("/dist/assets/article.js"), MAX_DYNAMIC_JAVASCRIPT_GZIP_LIMIT);
 });
