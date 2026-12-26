@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useEffect, useId, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from "react";
 import { Info } from "@phosphor-icons/react/Info";
 import { Lightbulb } from "@phosphor-icons/react/Lightbulb";
 import { Quotes } from "@phosphor-icons/react/Quotes";
@@ -22,7 +22,6 @@ const ALERT_ICONS: Record<AlertType, PhosphorIcon> = {
 };
 const MAX_MERMAID_SOURCE_LENGTH = 12000;
 const MAX_MERMAID_SVG_CACHE = 32;
-const mermaidSvgCache = new Map<string, string>();
 const CSS_THEMED_MERMAID_TYPES = /^\s*(?:flowchart|graph|sequenceDiagram)\b/mu;
 
 export function mermaidNeedsThemeRerender(source: string): boolean {
@@ -33,21 +32,21 @@ export function mermaidNeedsThemeRerender(source: string): boolean {
   return !CSS_THEMED_MERMAID_TYPES.test(firstLine);
 }
 
-function readCachedMermaidSvg(key: string): string | undefined {
-  const cached = mermaidSvgCache.get(key);
+function readCachedMermaidSvg(cache: Map<string, string>, key: string): string | undefined {
+  const cached = cache.get(key);
   if (cached !== undefined) {
-    mermaidSvgCache.delete(key);
-    mermaidSvgCache.set(key, cached);
+    cache.delete(key);
+    cache.set(key, cached);
   }
   return cached;
 }
 
-function writeCachedMermaidSvg(key: string, svg: string): void {
-  if (mermaidSvgCache.has(key)) mermaidSvgCache.delete(key);
-  mermaidSvgCache.set(key, svg);
-  if (mermaidSvgCache.size > MAX_MERMAID_SVG_CACHE) {
-    const oldestKey = mermaidSvgCache.keys().next().value;
-    if (oldestKey !== undefined) mermaidSvgCache.delete(oldestKey);
+function writeCachedMermaidSvg(cache: Map<string, string>, key: string, svg: string): void {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, svg);
+  if (cache.size > MAX_MERMAID_SVG_CACHE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
   }
 }
 interface MarkdownNode {
@@ -471,19 +470,18 @@ export function MermaidDiagram({ source }: { source: string }) {
   const theme = useDocumentTheme(needsThemeRerender);
   const effectiveTheme = needsThemeRerender ? theme : "light";
   const generatedId = useId().replace(/[^a-zA-Z0-9_-]/gu, "");
-  const [state, setState] = useState<{ status: "loading" | "ready" | "error"; svg: string }>(() => {
-    const cached = readCachedMermaidSvg(`${source}\0${effectiveTheme}`);
-    return cached ? { status: "ready", svg: cached } : { status: "loading", svg: "" };
-  });
+  const svgCacheRef = useRef<Map<string, string> | null>(null);
+  const [state, setState] = useState<{ status: "loading" | "ready" | "error"; svg: string }>({ status: "loading", svg: "" });
   useEffect(() => {
     let active = true;
-    const cacheKey = `${source}\0${effectiveTheme}`;
+    const cache = svgCacheRef.current ?? (svgCacheRef.current = new Map());
+    const cacheKey = `${generatedId}\0${source}\0${effectiveTheme}`;
     const render = async () => {
       if (source.length > MAX_MERMAID_SOURCE_LENGTH) {
         if (active) setState({ status: "error", svg: "" });
         return;
       }
-      const cached = readCachedMermaidSvg(cacheKey);
+      const cached = readCachedMermaidSvg(cache, cacheKey);
       if (cached) {
         if (active) setState({ status: "ready", svg: cached });
         return;
@@ -493,13 +491,13 @@ export function MermaidDiagram({ source }: { source: string }) {
         const result = await renderMermaid(mermaid, `fonscape-mermaid-${generatedId}`, source, effectiveTheme);
         const svg = sanitizeMermaidSvg(result?.svg);
         if (!svg) throw new Error("Mermaid SVG 无效。");
-        writeCachedMermaidSvg(cacheKey, svg);
+        writeCachedMermaidSvg(cache, cacheKey, svg);
         if (active) setState({ status: "ready", svg });
       } catch {
         if (active) setState({ status: "error", svg: "" });
       }
     };
-    const cached = readCachedMermaidSvg(cacheKey);
+    const cached = readCachedMermaidSvg(cache, cacheKey);
     if (cached) {
       setState({ status: "ready", svg: cached });
       return undefined;

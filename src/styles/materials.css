@@ -64,12 +64,14 @@
 }
 :root[data-theme="dark"] .global-glass-veil::before { opacity:0; }
 :root[data-theme="dark"] .global-glass-veil::after { opacity:1; }
-.app-shell.theme-changing .global-glass-backdrop {
-  transition-property:opacity!important;
-}
-.app-shell.theme-changing .global-glass-veil::before,
-.app-shell.theme-changing .global-glass-veil::after {
-  will-change:opacity;
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell.theme-changing .global-glass-backdrop {
+    transition-property:opacity!important;
+  }
+  .app-shell.theme-changing .global-glass-veil::before,
+  .app-shell.theme-changing .global-glass-veil::after {
+    will-change:opacity;
+  }
 }
 .app-shell>.route-view,
 .app-shell>footer {

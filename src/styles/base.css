@@ -17,6 +17,7 @@
 .app-error-boundary-panel h1 { margin:10px 0 12px; font:600 clamp(25px,6vw,34px)/1.35 "Zen Maru Gothic",sans-serif; }
 .app-error-boundary-panel p { margin:0 auto 22px; color:var(--muted); font-size:13px; line-height:1.8; }
 .app-error-boundary-panel button { padding:10px 18px; border:1px solid var(--line); border-radius:999px; background:var(--accent); color:#fff; font:600 12px "Noto Sans SC",sans-serif; cursor:pointer; }
+@media (prefers-reduced-motion: no-preference) {
 .app-shell.theme-changing,
 .app-shell.theme-changing :is(
   .material-panel,.header-center,.main-nav,.header-actions,.article-outline.is-open,.article-outline.is-open nav,
@@ -72,6 +73,7 @@
   transition-property:color,background-color,border-color!important;
   transition-duration:.52s!important;
   transition-timing-function:cubic-bezier(.22,1,.36,1)!important;
+}
 }
 * { box-sizing: border-box; }
 html { scroll-behavior:smooth; }
