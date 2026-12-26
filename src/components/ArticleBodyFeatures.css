@@ -1,3 +1,18 @@
+:root {
+  --mermaid-cluster-fill:color-mix(in srgb,var(--surface-soft) 52%,transparent);
+  --mermaid-node-fill:color-mix(in srgb,var(--surface) 98%,#fff);
+  --mermaid-edge-label-fill:var(--surface);
+  --mermaid-connector:color-mix(in srgb,var(--muted) 56%,var(--line));
+  --mermaid-card-surface:var(--surface);
+}
+:root[data-theme="dark"] {
+  --mermaid-cluster-fill:color-mix(in srgb,var(--surface-soft) 32%,transparent);
+  --mermaid-node-fill:color-mix(in srgb,var(--surface-soft) 72%,var(--surface));
+  --mermaid-edge-label-fill:color-mix(in srgb,var(--surface) 96%,var(--surface-soft));
+  --mermaid-connector:color-mix(in srgb,var(--muted) 56%,var(--line));
+  --mermaid-card-surface:var(--surface-soft);
+}
+
 .rich-article blockquote.article-callout {
   display:grid;
   grid-template-columns:minmax(0,1fr);
@@ -36,6 +51,7 @@
 .mermaid-diagram--ready::-webkit-scrollbar-thumb { border-radius:999px; background:color-mix(in srgb,var(--accent) 48%,var(--line)); }
 .mermaid-diagram--ready::-webkit-scrollbar-thumb:hover { background:var(--accent); }
 .mermaid-diagram--ready>svg { display:block; min-width:0; max-width:none; height:auto; margin:0 auto; overflow:visible; }
+.mermaid-diagram--ready>svg .root .anchor path { fill:var(--mermaid-connector)!important; stroke:var(--mermaid-connector); }
 .mermaid-diagram--ready:focus-visible { outline:2px solid var(--accent); outline-offset:4px; border-radius:8px; }
 .mermaid-diagram--loading,.mermaid-diagram--error { display:grid; gap:8px; }
 .mermaid-diagram--loading figcaption,.mermaid-diagram--error figcaption { color:var(--muted); font-size:11px; text-align:center; }

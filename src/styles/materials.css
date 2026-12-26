@@ -28,22 +28,48 @@
   transition:opacity .42s cubic-bezier(.22,1,.36,1);
 }
 .global-glass-backdrop {
-  background-color:var(--bg);
+  background-color:transparent;
   background-image:var(--glass-background-image);
   background-position:center;
   background-size:cover;
   background-repeat:no-repeat;
   filter:var(--glass-background-filter,none);
   transform:var(--glass-background-transform,none);
+  will-change:transform;
   backface-visibility:hidden;
   contain:strict;
 }
 .global-glass-veil {
   inset:0;
-  background:var(--glass-page-wash);
+  background:transparent;
   transform:translateZ(0);
   backface-visibility:hidden;
   contain:strict;
+}
+.global-glass-veil::before,
+.global-glass-veil::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  transition:opacity .52s cubic-bezier(.22,1,.36,1);
+}
+.global-glass-veil::before {
+  background:rgba(252,247,251,.38);
+  opacity:1;
+}
+.global-glass-veil::after {
+  background:rgba(25,13,32,.56);
+  opacity:0;
+}
+:root[data-theme="dark"] .global-glass-veil::before { opacity:0; }
+:root[data-theme="dark"] .global-glass-veil::after { opacity:1; }
+.app-shell.theme-changing .global-glass-backdrop {
+  transition-property:opacity!important;
+}
+.app-shell.theme-changing .global-glass-veil::before,
+.app-shell.theme-changing .global-glass-veil::after {
+  will-change:opacity;
 }
 .app-shell>.route-view,
 .app-shell>footer {
@@ -477,6 +503,8 @@
 }
 @media (prefers-reduced-motion:reduce) {
   .global-glass-backdrop,
-  .global-glass-veil { animation:none!important; transition:none; }
+  .global-glass-veil,
+  .global-glass-veil::before,
+  .global-glass-veil::after { animation:none!important; transition:none!important; }
   .settings-button:hover svg { transform:none; }
 }

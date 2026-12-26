@@ -40,6 +40,41 @@ test("a cold detail entry resolves metadata and Markdown in two requests", async
   }
 });
 
+test("a cold detail entry with inline raw resolves in one request and consumes head preload", async () => {
+  const { loadContentEntry } = await import("../src/content/index.ts");
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const requests = [];
+  const preloadPath = "/fonscape/content/entries/post/one-request.json";
+  globalThis.fetch = async (input) => {
+    requests.push(String(input));
+    throw new Error("should consume head preload instead of fetching again");
+  };
+  globalThis.window = {
+    __fonscapeEntryPreload: {
+      path: preloadPath,
+      promise: Promise.resolve(new Response(JSON.stringify({
+        key: "one-request",
+        source: "src/content/posts/one-request.md",
+        body: "/fonscape/content/bodies/post/one-request.md",
+        raw: "---\ntitle: 单段请求\ndate: 2026-09-06\ncategory: 记录\n---\n\n正文。",
+        responsiveImages: {},
+      }), { status: 200, headers: { "Content-Type": "application/json" } })),
+    },
+  };
+  try {
+    const entry = await loadContentEntry("post", "one-request");
+    assert.equal(entry.title, "单段请求");
+    assert.equal("raw" in entry, false);
+    assert.deepEqual(requests, []);
+    assert.equal(globalThis.window.__fonscapeEntryPreload, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});
+
 test("music intent preloads the same section and complete slug used by detail loading", async () => {
   const configPath = fileURLToPath(new URL("../fonscape.config.js", import.meta.url));
   const server = await createServer({
@@ -114,4 +149,58 @@ test("the JavaScript budget inspects every asset and isolates the largest non-en
   const summary = summarizeJavaScriptAssets([entry, article, dialog], entry.path);
   assert.deepEqual(summary.dynamicAssets, [article, dialog]);
   assert.equal(summary.largestDynamic, article);
+});
+
+test("route preload script requires two-segment music slugs and guards rejected preload fetches", async () => {
+  const vm = await import("node:vm");
+  const { heroPreloadPlugin } = await import("../vite.config.mjs");
+  const plugin = heroPreloadPlugin({
+    showPoems: true,
+    showMusic: true,
+    showCommunity: true,
+    heroes: {
+      home: { image: "/assets/home.webp" },
+      music: { image: "/assets/music.webp" },
+    },
+  });
+  const html = plugin.transformIndexHtml("<!doctype html><html><head></head><body></body></html>");
+  const script = html.match(/<script\b[^>]*\bdata-fonscape-route-preload[^>]*>([\s\S]*?)<\/script>/iu)?.[1];
+  assert.ok(script, "route preload script must be emitted");
+
+  const runForPath = async (pathname, shouldReject = false) => {
+    const fetched = [];
+    const unhandled = [];
+    const onUnhandled = (err) => unhandled.push(err);
+    process.on("unhandledRejection", onUnhandled);
+    const context = {
+      location: { pathname, hash: "" },
+      window: { matchMedia: () => ({ matches: true }) },
+      document: {
+        head: { appendChild: () => {} },
+        createElement: () => ({ setAttribute() {} }),
+      },
+      fetch: (url) => {
+        fetched.push(url);
+        return shouldReject ? Promise.reject(new Error("offline")) : Promise.resolve({ ok: true });
+      },
+      encodeURIComponent,
+      decodeURIComponent,
+    };
+    try {
+      vm.runInNewContext(script, context);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { fetched, preload: context.window.__fonscapeEntryPreload, unhandled };
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  };
+
+  const singleSegmentMusic = await runForPath("/music/songs");
+  assert.deepEqual(singleSegmentMusic.fetched, [], "single-segment /music/songs must not preload a nonexistent entry");
+  assert.equal(singleSegmentMusic.preload, undefined);
+
+  const validMusic = await runForPath("/music/songs/demo", true);
+  assert.deepEqual(validMusic.fetched, ["/fonscape/content/entries/music/songs/demo.json"]);
+  assert.equal(validMusic.preload?.path, "/fonscape/content/entries/music/songs/demo.json");
+  assert.deepEqual(validMusic.unhandled, [], "aborted/offline preload fetch must not trigger unhandledRejection");
 });

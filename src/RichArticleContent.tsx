@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { Check } from "@phosphor-icons/react/Check";
 import { CopySimple } from "@phosphor-icons/react/CopySimple";
@@ -145,7 +145,7 @@ interface RichArticleContentProps {
   inlineMusicPlayers?: Record<string, ReactNode>;
 }
 
-export function RichArticleContent({ post, inlineMusicPlayer = null, inlineMusicPlayers = {} }: RichArticleContentProps) {
+export const RichArticleContent = memo(function RichArticleContent({ post, inlineMusicPlayer = null, inlineMusicPlayers = {} }: RichArticleContentProps) {
   const markdown = getPostMarkdown(post);
   useEffect(() => {
     let id: string;
@@ -203,4 +203,4 @@ export function RichArticleContent({ post, inlineMusicPlayer = null, inlineMusic
   return <div className={`article-body rich-article${headings.length > 1 ? " has-outline" : ""}`}>
     <div className="article-prose">{outline[0]?.prologue && <span id="article-prologue" className="article-prologue-anchor" aria-hidden="true" />}<ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={articleComponents}>{renderedMarkdown}</ReactMarkdown></div>
   </div>;
-}
+});

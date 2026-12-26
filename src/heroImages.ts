@@ -69,12 +69,13 @@ function getGlassBackground(path: string): { image: string; lqip: string; needsS
 const preloadedHeroSources = new Set<string>();
 const inFlightHeroImages = new Map<string, HTMLImageElement>();
 
-function preloadHeroAssets(path: string, mobile = false, priority: "low" | "high" | "auto" = "low"): void {
+function preloadHeroAssets(path: string, mobile = false, priority: "low" | "high" | "auto" = "low"): Promise<void> {
   const hero = getHeroConfig(pathVariant(path));
   const sources = [
     mobile ? responsiveImageUrl(hero.mobileImage || hero.image, 960) : responsiveImageUrl(hero.image, 1600),
     resolveGlassBackground(hero).image,
   ];
+  const pending: Promise<void>[] = [];
   for (const source of sources) {
     if (!source) continue;
     const existing = inFlightHeroImages.get(source);
@@ -84,20 +85,27 @@ function preloadHeroAssets(path: string, mobile = false, priority: "low" | "high
     }
     if (preloadedHeroSources.has(source)) continue;
     preloadedHeroSources.add(source);
-    const image = new Image();
-    image.decoding = "async";
-    image.fetchPriority = priority;
-    const finish = () => inFlightHeroImages.delete(source);
-    image.addEventListener("load", finish, { once: true });
-    image.addEventListener("error", finish, { once: true });
-    inFlightHeroImages.set(source, image);
-    image.src = source;
+    pending.push(new Promise<void>((resolve) => {
+      const image = new Image();
+      image.decoding = "async";
+      image.fetchPriority = priority;
+      const finish = () => {
+        inFlightHeroImages.delete(source);
+        resolve();
+      };
+      image.addEventListener("load", finish, { once: true });
+      image.addEventListener("error", finish, { once: true });
+      inFlightHeroImages.set(source, image);
+      image.src = source;
+    }));
   }
+  return pending.length ? Promise.all(pending).then(() => undefined) : Promise.resolve();
 }
 
 export {
   getGlassBackground,
   getHeroStyle,
+  pathVariant,
   preloadHeroAssets,
   resolveGlassBackground,
   PRIMARY_HERO_ORDER,

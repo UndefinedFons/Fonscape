@@ -1,15 +1,15 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import { X } from "@phosphor-icons/react/X";
-import { flushSync } from "react-dom";
 import { useCommunity } from "./community/CommunityProvider.tsx";
 import { ArticleOutlinePopover, Header } from "./components/Header.tsx";
 import { Footer } from "./components/Footer.tsx";
 import { RouteErrorBoundary } from "./components/AppErrorBoundary.tsx";
 import { AccountDialog, preloadAccount, preloadDialogs, preloadRouteContent, preloadRouteModule, RouteContent, SearchDialog, SettingsDialog } from "./appRoutes.tsx";
-import { getGlassBackground, preloadHeroAssets, PRIMARY_HERO_PATHS } from "./heroImages.ts";
+import { getGlassBackground, pathVariant, preloadHeroAssets, PRIMARY_HERO_PATHS } from "./heroImages.ts";
 import { lockPageScroll } from "./lockPageScroll.ts";
-import { getScrollBehavior, prefersReducedMotion } from "./navigation.ts";
+import { prefersReducedMotion } from "./navigation.ts";
+import { cancelArticleHeadingScroll, scrollToArticleHeading } from "./articleOutlineScroll.ts";
 import { parseRoutePath, parseRouteQuery } from "./routeState.ts";
 import { isSiteRouteEnabled } from "./sectionAvailability.ts";
 import { isApplicationRoute } from "./routes.ts";
@@ -109,6 +109,8 @@ function DialogFrame({ kind, open, onClose, label, children }: {
   </div>;
 }
 
+const MemoRouteContent = memo(RouteContent);
+
 export function App() {
   const { viewer, openAccount, closeAccount, accountOpen, accountNotice, dismissAccountNotice } = useCommunity();
   const [route, setRoute] = useState(parseRoutePath);
@@ -116,7 +118,11 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { routeRef } = useAppRouting({ route, routeQuery, setRoute, setRouteQuery, setMenuOpen });
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") || "light");
-  const [themeChanging, setThemeChanging] = useState(false);
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const pendingThemeRef = useRef<string | null>(null);
+  const themeFrameRef = useRef(0);
+  const themeTimerRef = useRef(0);
+  const themeVisibleNodesRef = useRef<Element[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [glassEnabled, setGlassEnabled] = useState(() => localStorage.getItem("fonscape:glass") !== "false");
@@ -201,7 +207,15 @@ export function App() {
     setGlassEnabled(enabled);
     glassTransitionTimerRef.current = window.setTimeout(() => setGlassTransition(null), 600);
   }, []);
-  useEffect(() => () => window.clearTimeout(glassTransitionTimerRef.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(glassTransitionTimerRef.current);
+    window.cancelAnimationFrame(themeFrameRef.current);
+    window.clearTimeout(themeTimerRef.current);
+    pendingThemeRef.current = null;
+    for (const node of themeVisibleNodesRef.current) node.removeAttribute("data-theme-visible");
+    themeVisibleNodesRef.current = [];
+    cancelArticleHeadingScroll();
+  }, []);
   useEffect(() => {
     let idleId: number | null = null;
     let timerId: number | null = null;
@@ -229,9 +243,12 @@ export function App() {
     let cancelled = false;
     let idleId: number | null = null;
     let timerId: number | null = null;
+    let loaded = document.readyState === "complete";
     const compact = window.matchMedia("(max-width:760px)").matches;
-    const pendingPaths = PRIMARY_HERO_PATHS.filter((path) => isSiteRouteEnabled(path, siteConfig) && path !== routeRef.current.path);
+    const currentVariant = pathVariant(routeRef.current.path);
+    const pendingPaths = PRIMARY_HERO_PATHS.filter((path) => isSiteRouteEnabled(path, siteConfig) && pathVariant(path) !== currentVariant);
     let lastIntentAt = 0;
+    let warming = false;
     const preloadLinkedRoute = (event: Event) => {
       const anchor = (event.target as Element).closest?.("a[href]");
       if (!anchor) return;
@@ -245,12 +262,12 @@ export function App() {
       if (!isSiteRouteEnabled(path, siteConfig)) return;
       lastIntentAt = performance.now();
       const strongIntent = event.type === "pointerdown" || event.type === "touchstart";
-      preloadHeroAssets(path, compact, strongIntent ? "high" : "low");
+      void preloadHeroAssets(path, compact, strongIntent ? "high" : "low");
       void preloadRouteModule(path).catch(() => {});
       if (strongIntent) void preloadRouteContent(path);
     };
     const scheduleNext = () => {
-      if (cancelled || pendingPaths.length === 0) return;
+      if (cancelled || !loaded || pendingPaths.length === 0 || warming) return;
       if ("requestIdleCallback" in (window as Partial<Window>)) {
         idleId = window.requestIdleCallback(loadNext, { timeout: 3000 });
       } else {
@@ -258,25 +275,43 @@ export function App() {
       }
     };
     const loadNext = () => {
-      if (cancelled) return;
-      if (performance.now() - lastIntentAt < 900) {
-        scheduleNext();
+      idleId = null;
+      timerId = null;
+      if (cancelled || warming) return;
+      const remaining = 900 - (performance.now() - lastIntentAt);
+      if (remaining > 0) {
+        timerId = window.setTimeout(loadNext, Math.ceil(remaining));
         return;
       }
       const path = pendingPaths.shift();
       if (!path) return;
-      preloadHeroAssets(path, compact, "low");
+      if (pathVariant(path) === pathVariant(routeRef.current.path)) {
+        scheduleNext();
+        return;
+      }
+      warming = true;
+      void preloadHeroAssets(path, compact, "low").finally(() => {
+        warming = false;
+        scheduleNext();
+      });
+    };
+    const handleLoad = () => {
+      loaded = true;
       scheduleNext();
     };
     const connection = navigator.connection;
     const shouldWarm = !connection?.saveData && !/^(?:slow-)?2g$/u.test(connection?.effectiveType || "");
-    if (shouldWarm) scheduleNext();
+    if (shouldWarm) {
+      if (loaded) scheduleNext();
+      else window.addEventListener("load", handleLoad, { once: true });
+    }
     document.addEventListener("pointerover", preloadLinkedRoute, { passive: true });
     document.addEventListener("pointerdown", preloadLinkedRoute, { passive: true });
     document.addEventListener("focusin", preloadLinkedRoute);
     if (!("PointerEvent" in (window as Partial<Window>))) document.addEventListener("touchstart", preloadLinkedRoute, { passive: true });
     return () => {
       cancelled = true;
+      window.removeEventListener("load", handleLoad);
       if (idleId !== null) window.cancelIdleCallback?.(idleId);
       if (timerId !== null) window.clearTimeout(timerId);
       document.removeEventListener("pointerover", preloadLinkedRoute);
@@ -293,6 +328,7 @@ export function App() {
   useEffect(() => {
     setArticleOutlineOpen(false);
     setActiveOutlineId("");
+    cancelArticleHeadingScroll();
   }, [route]);
   useEffect(() => {
     setActiveOutlineId((current) => current && activePostOutline.some((item) => item.id === current) ? current : activePostOutline[0]?.id || "");
@@ -324,19 +360,41 @@ export function App() {
     };
   }, [route, hasArticleOutline, activePostOutline]);
   const toggleTheme = () => {
-    const nextTheme = theme === "light" ? "dark" : "light";
-    flushSync(() => setThemeChanging(true));
-    window.requestAnimationFrame(() => {
+    const currentTheme = pendingThemeRef.current || theme;
+    const nextTheme = currentTheme === "light" ? "dark" : "light";
+    pendingThemeRef.current = nextTheme;
+    window.cancelAnimationFrame(themeFrameRef.current);
+    window.clearTimeout(themeTimerRef.current);
+    const shell = appShellRef.current;
+    const viewportHeight = window.innerHeight;
+    const candidates = document.querySelectorAll(".article-prose > *, .comment-list > .comment-thread");
+    const visibleNodes: Element[] = [];
+    for (const node of candidates) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom >= -80 && rect.top <= viewportHeight + 80) visibleNodes.push(node);
+    }
+    for (const previous of themeVisibleNodesRef.current) previous.removeAttribute("data-theme-visible");
+    for (const node of visibleNodes) node.setAttribute("data-theme-visible", "");
+    themeVisibleNodesRef.current = visibleNodes;
+    shell?.classList.add("theme-changing");
+    themeFrameRef.current = window.requestAnimationFrame(() => {
+      themeFrameRef.current = 0;
+      pendingThemeRef.current = null;
       document.documentElement.dataset.theme = nextTheme;
       localStorage.setItem("theme", nextTheme);
       setTheme(nextTheme);
-      window.setTimeout(() => setThemeChanging(false), 560);
+      themeTimerRef.current = window.setTimeout(() => {
+        themeTimerRef.current = 0;
+        shell?.classList.remove("theme-changing");
+        for (const node of themeVisibleNodesRef.current) node.removeAttribute("data-theme-visible");
+        themeVisibleNodesRef.current = [];
+      }, 560);
     });
   };
   const requestAccount = useCallback((mode = "login") => {
     openAccount(mode);
   }, [openAccount]);
-  return <div className={themeChanging ? "app-shell theme-changing" : "app-shell"} style={{
+  return <div ref={appShellRef} className="app-shell" style={{
     "--glass-background-image": `url("${glassBackground.image}")${glassBackground.lqip ? `,url("${glassBackground.lqip}")` : ""}`,
     "--glass-background-filter": glassBackground.needsSoftening ? "blur(14px) saturate(.86)" : "none",
     "--glass-background-transform": glassBackground.needsSoftening ? "scale(1.04)" : "none",
@@ -344,8 +402,8 @@ export function App() {
     <span className="global-glass-backdrop" aria-hidden="true" />
     <span className="global-glass-veil" aria-hidden="true" />
     {!isSetupRoute && <Header route={route} theme={theme} menuOpen={menuOpen} onMenu={() => { setArticleOutlineOpen(false); setMenuOpen((value) => !value); }} onTheme={toggleTheme} onSearch={() => { preloadDialogs(); setSearchOpen(true); }} onSearchIntent={preloadDialogs} onSettings={() => { preloadDialogs(); setSettingsOpen(true); }} onSettingsIntent={preloadDialogs} viewer={viewer} onAccount={() => requestAccount(viewer ? "profile" : "login")} onAccountIntent={preloadAccount} hasArticleOutline={hasArticleOutline} articleOutlineOpen={articleOutlineOpen} onArticleOutline={() => { setMenuOpen(false); setArticleOutlineOpen((value) => !value); }} onCloseArticleOutline={() => setArticleOutlineOpen(false)} />}
-    {!isSetupRoute && hasArticleOutline && <ArticleOutlinePopover items={activePostOutline} open={articleOutlineOpen} activeId={activeOutlineId || activePostOutline[0]?.id} onClose={() => setArticleOutlineOpen(false)} onSelect={(item) => { document.getElementById(item.id)?.scrollIntoView({ behavior: getScrollBehavior(prefersReducedMotion()), block: "start" }); setActiveOutlineId(item.id); setArticleOutlineOpen(false); }} />}
-    <div className={isDetailRoute ? "route-view route-view--detail" : "route-view"} key={route}><RouteErrorBoundary><RouteContent route={route} routeQuery={routeQuery} stats={contentStats} onView={recordContentView} onOutline={setActivePostOutline} onRequestStats={requestContentStats} onCommentStats={updateCommentStats} isRetiredAdminRoute={isRetiredAdmin} routeEnabled={routeEnabled} /></RouteErrorBoundary></div>{!isSetupRoute && <><Footer /><DialogFrame kind="search" open={searchOpen} onClose={() => setSearchOpen(false)} label="搜索博客内容">{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="search" onShown={markLoadingShown} />}><RouteErrorBoundary><SearchDialog onClose={requestClose} /></RouteErrorBoundary></Suspense>}</DialogFrame><DialogFrame kind="settings" open={settingsOpen} onClose={() => setSettingsOpen(false)} label="显示设置">{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="settings" onShown={markLoadingShown} />}><SettingsDialog glassEnabled={glassEnabled} onGlassChange={handleGlassChange} onClose={requestClose} /></Suspense>}</DialogFrame>{siteConfig.showCommunity && <DialogFrame kind="account" open={accountOpen} onClose={closeAccount} label={viewer ? "个人中心" : "账户登录"}>{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="account" onShown={markLoadingShown} />}><AccountDialog onClose={requestClose} /></Suspense>}</DialogFrame>}{siteConfig.showCommunity && accountNotice && <aside className="community-account-notice" role="alert"><div><strong>账户通知</strong><p>{accountNotice}</p></div><button type="button" onClick={() => dismissAccountNotice()}>知道了</button></aside>}</>}
+    {!isSetupRoute && hasArticleOutline && <ArticleOutlinePopover items={activePostOutline} open={articleOutlineOpen} activeId={activeOutlineId || activePostOutline[0]?.id} onClose={() => setArticleOutlineOpen(false)} onSelect={(item) => { scrollToArticleHeading(item.id); setActiveOutlineId(item.id); setArticleOutlineOpen(false); }} />}
+    <div className={isDetailRoute ? "route-view route-view--detail" : "route-view"} key={route}><RouteErrorBoundary><MemoRouteContent route={route} routeQuery={routeQuery} stats={contentStats} onView={recordContentView} onOutline={setActivePostOutline} onRequestStats={requestContentStats} onCommentStats={updateCommentStats} isRetiredAdminRoute={isRetiredAdmin} routeEnabled={routeEnabled} /></RouteErrorBoundary></div>{!isSetupRoute && <><Footer /><DialogFrame kind="search" open={searchOpen} onClose={() => setSearchOpen(false)} label="搜索博客内容">{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="search" onShown={markLoadingShown} />}><RouteErrorBoundary><SearchDialog onClose={requestClose} /></RouteErrorBoundary></Suspense>}</DialogFrame><DialogFrame kind="settings" open={settingsOpen} onClose={() => setSettingsOpen(false)} label="显示设置">{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="settings" onShown={markLoadingShown} />}><SettingsDialog glassEnabled={glassEnabled} onGlassChange={handleGlassChange} onClose={requestClose} /></Suspense>}</DialogFrame>{siteConfig.showCommunity && <DialogFrame kind="account" open={accountOpen} onClose={closeAccount} label={viewer ? "个人中心" : "账户登录"}>{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="account" onShown={markLoadingShown} />}><AccountDialog onClose={requestClose} /></Suspense>}</DialogFrame>}{siteConfig.showCommunity && accountNotice && <aside className="community-account-notice" role="alert"><div><strong>账户通知</strong><p>{accountNotice}</p></div><button type="button" onClick={() => dismissAccountNotice()}>知道了</button></aside>}</>}
   </div>;
 }
 

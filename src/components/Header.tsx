@@ -74,7 +74,10 @@ function useDetailReadingProgress(route: string, capsuleRef: RefObject<HTMLEleme
     const scheduleUpdate = () => {
       if (!frame) frame = window.requestAnimationFrame(update);
     };
-    const mutationObserver = new MutationObserver(scheduleUpdate);
+    const mutationObserver = new MutationObserver(() => {
+      if (articleBody?.isConnected) return;
+      scheduleUpdate();
+    });
     const routeView = document.querySelector(".route-view");
     if (routeView) mutationObserver.observe(routeView, { childList: true, subtree: true });
     scheduleUpdate();
