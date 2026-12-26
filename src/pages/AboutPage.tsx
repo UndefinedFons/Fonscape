@@ -123,6 +123,13 @@ function useAdaptiveProfileLayout() {
 
 export function AboutPage() {
   const channels = resolveChannels(authorProfile);
+  const authorTagline = (authorProfile.tagline || "").trim();
+  const authorInterests = (authorProfile.interests || []).map((interest) => interest.trim()).filter(Boolean);
+  const aboutEyebrow = (siteConfig.about.eyebrow || "").trim();
+  const aboutGreeting = (siteConfig.about.greeting || "").trim();
+  const aboutSummary = (siteConfig.about.summary || "").trim();
+  const hasAboutHeader = Boolean(aboutEyebrow || aboutGreeting || aboutSummary);
+  const isEyebrowOnlyHeader = Boolean(aboutEyebrow && !aboutGreeting && !aboutSummary);
   const portraitImage = useResponsiveImage(authorProfile.avatar, "(max-width: 760px) min(70vw, 320px), 320px");
   const { layoutRef, profileRef, storyRef } = useAdaptiveProfileLayout();
   return <>
@@ -134,8 +141,8 @@ export function AboutPage() {
             <div className="about-profile-copy">
               <span className="eyebrow">ABOUT ME</span>
               <h2>{authorProfile.name}</h2>
-              <p>{authorProfile.tagline}</p>
-              {authorProfile.interests.length > 0 && <div className="about-interest-list" aria-label="兴趣">{authorProfile.interests.map((interest) => <span key={interest}>{interest}</span>)}</div>}
+              {authorTagline && <p>{authorTagline}</p>}
+              {authorInterests.length > 0 && <div className="about-interest-list" aria-label="兴趣">{authorInterests.map((interest) => <span key={interest}>{interest}</span>)}</div>}
               {channels.length > 0 && <div className="about-channel-list" aria-label="个人渠道">
                 {channels.map(({ key, Icon, href, ariaLabel }) => <a key={key} className="about-channel" data-channel={key} href={href} target={key === "email" ? undefined : "_blank"} rel={key === "email" ? undefined : "noreferrer"} aria-label={ariaLabel}><span className="about-channel-icon"><Icon size={24} weight="duotone" /></span></a>)}
               </div>}
@@ -144,7 +151,7 @@ export function AboutPage() {
         </div>
       </aside>
       <article ref={storyRef} className={`about-story${siteConfig.about.paragraphs.length === 0 ? " about-story--compact" : ""}`}>
-        <header><span className="eyebrow">{siteConfig.about.eyebrow}</span><h2>{siteConfig.about.greeting}</h2><p>{siteConfig.about.summary}</p></header>
+        {hasAboutHeader && <header className={isEyebrowOnlyHeader ? "about-story-header--eyebrow-only" : undefined}>{aboutEyebrow && <span className="eyebrow">{aboutEyebrow}</span>}{aboutGreeting && <h2>{aboutGreeting}</h2>}{aboutSummary && <p>{aboutSummary}</p>}</header>}
         {siteConfig.about.paragraphs.length > 0 && <div className="prose-block">{siteConfig.about.paragraphs.map((paragraph, index) => <p key={`${paragraph}-${index}`}>{paragraph}</p>)}</div>}
       </article>
     </section>

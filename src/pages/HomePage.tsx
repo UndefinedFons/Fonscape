@@ -89,6 +89,8 @@ function applyFeaturedTone(image: HTMLImageElement) {
 }
 
 export function HomePage({ stats, onStatsTargets }: { stats: ContentStats; onStatsTargets: OnStatsTargets }) {
+  const authorTagline = (authorProfile.tagline || "").trim();
+  const authorIntroduction = (authorProfile.introduction || "").trim();
   const [featuredPosts, setFeaturedPosts] = useState(() => [...homeContent.featuredPosts]);
   const [featuredState, setFeaturedState] = useState<{ current: number; previous: number | null }>({ current: 0, previous: null });
   const [featuredLoading, setFeaturedLoading] = useState(false);
@@ -176,9 +178,9 @@ export function HomePage({ stats, onStatsTargets }: { stats: ContentStats; onSta
         <aside className="home-refresh-profile material-panel" aria-labelledby="home-profile-name">
           <div className="home-refresh-profile-heading">
             <a href={routeHref("/about")} aria-label="查看关于我">{authorProfile.avatar ? <img src={authorProfile.avatarSmall || authorProfile.avatar} {...responsiveImageProps(authorProfile.avatarSmall || authorProfile.avatar, "132px") as ImgHTMLAttributes<HTMLImageElement>} alt={authorProfile.avatarAlt} width="132" height="132" loading="eager" decoding="async" /> : <span className="home-refresh-profile-avatar-placeholder" role="img" aria-label={authorProfile.avatarAlt}><UserCircle size={62} weight="duotone" /></span>}</a>
-            <span><small>ABOUT ME</small><strong id="home-profile-name">{authorProfile.name}</strong><em>{authorProfile.tagline}</em></span>
+            <span><small>ABOUT ME</small><strong id="home-profile-name">{authorProfile.name}</strong>{authorTagline && <em>{authorTagline}</em>}</span>
           </div>
-          <p>{authorProfile.introduction}</p>
+          {authorIntroduction && <p>{authorIntroduction}</p>}
           <div className="home-refresh-stats" style={{ "--home-stats-count": homeStatsCount }} aria-label={[`${homeContent.counts.post || 0} 篇文章`, showPoems && `${homeContent.counts.poem || 0} 首小诗`, showMusic && `${homeContent.counts.music || 0} 张音乐收藏`].filter(Boolean).join("，")}>
             <span><strong>{homeContent.counts.post || 0}</strong><small>文章</small></span>
             {showPoems && <span><strong>{homeContent.counts.poem || 0}</strong><small>小诗</small></span>}
