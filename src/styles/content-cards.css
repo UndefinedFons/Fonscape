@@ -1,0 +1,110 @@
+.listing,.poem-grid,.about-layout,.friend-grid { padding-block:0 70px; }
+.listing > .poem-grid { padding-bottom:0; }
+.article-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+.paginated-view { scroll-margin-top:110px; opacity:1; transform:translateY(0); transition:opacity .15s ease,transform .15s ease; }
+.paginated-view.is-leaving { opacity:0; transform:translateY(8px); }
+.article-grid.is-filter-leaving { opacity:0; transform:translateY(10px); transition-duration:.22s,.26s; pointer-events:none; }
+.pagination { grid-column:1/-1; display:flex; align-items:center; justify-content:center; gap:10px; margin-top:30px; }
+.pagination-pages { display:flex; align-items:center; gap:7px; }
+.pagination-slot { display:flex; align-items:center; gap:7px; }
+.pagination-slot>i { color:var(--muted); font-style:normal; }
+.pagination button { width:38px; height:38px; display:grid; place-items:center; padding:0; border:1px solid var(--line); border-radius:12px; background:var(--surface); color:var(--muted); cursor:pointer; transition:transform .22s cubic-bezier(.22,1,.36,1),border-color .22s ease,background-color .22s ease,color .22s ease,box-shadow .22s ease; }
+.pagination button:hover:not(:disabled) { transform:translateY(-2px); border-color:var(--accent); color:var(--accent); box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 13%,transparent); }
+.pagination button.active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); font-weight:700; }
+.pagination button:disabled { opacity:.36; cursor:not-allowed; }
+.pagination button:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+.article-card { container-type:inline-size; display:grid; grid-template-rows:auto 1fr; gap:0; min-height:0; padding:0; overflow:hidden; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); transition:transform .24s ease,box-shadow .24s ease,border-color .24s ease,background-color .38s cubic-bezier(.22,1,.36,1); }
+.article-card-media { position:relative; isolation:isolate; width:100%; aspect-ratio:16/9; display:grid; place-items:center; overflow:hidden; background:var(--surface-soft); }
+.article-card-media-image { position:absolute; z-index:1; inset:0; width:100%; height:100%; display:block; object-fit:contain; transition:transform .55s cubic-bezier(.16,1,.3,1); }
+.article-card-media--placeholder { align-content:center; gap:9px; background:radial-gradient(circle at 30% 20%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 38%),linear-gradient(135deg,color-mix(in srgb,var(--blue) 12%,var(--surface-soft)),color-mix(in srgb,var(--accent) 10%,var(--surface))); color:var(--accent); }
+.article-card-media--placeholder small { font:600 12px "Zen Maru Gothic",sans-serif; letter-spacing:.12em; }
+.article-card-copy { min-width:0; min-height:235px; display:flex; flex-direction:column; align-items:center; padding:22px 24px 20px; text-align:center; }
+.article-card .category { text-align:center; }
+.article-card:hover { transform:translateY(-3px); box-shadow:var(--shadow); }
+.article-card:hover .article-card-media-image { transform:scale(1.018); }
+.article-grid .article-card { animation:content-rise .5s cubic-bezier(.22,1,.36,1) both; }
+.article-grid .article-card:nth-child(2n) { animation-delay:.06s; }
+.article-grid .article-card:nth-child(3n) { animation-delay:.1s; }
+.article-card h2 { width:100%; margin:8px 0; font:600 19px/1.5 "Zen Maru Gothic",sans-serif; }
+.article-card p { margin:0; color:var(--muted); font-size:13px; line-height:1.7; }
+.article-card .post-meta { width:100%; justify-content:center; margin:auto 0 0; padding-top:18px; }
+@container (max-width:420px) {
+  .article-card-copy { min-height:0; padding:clamp(17px,5cqw,22px); }
+  .article-card h2 { font-size:clamp(18px,5.2cqw,21px); }
+  .article-card .post-meta { padding-top:14px; }
+}
+.poem-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:20px; }
+.poem-card { padding:30px; min-height:310px; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface); transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease,background-color .38s cubic-bezier(.22,1,.36,1); }
+.poem-card:hover,.poem-card:focus-visible { transform:translateY(-4px); border-color:color-mix(in srgb,var(--accent) 55%,var(--line)); box-shadow:var(--shadow); outline:none; }
+.poem-card>svg { color:var(--accent); }
+.poem-card h2 { margin:22px 0; font:600 24px "Zen Maru Gothic",sans-serif; }
+.poem-card p { margin:10px 0; color:var(--muted); line-height:1.8; }
+.poem-card time { display:block; margin-top:26px; font-size:12px; color:var(--muted); }
+.poem-card-footer { display:flex; align-items:flex-end; justify-content:space-between; gap:15px; margin-top:26px; padding-top:18px; border-top:1px solid var(--line); }
+.poem-card-footer time { margin:0; }
+.poem-card-footer span { display:inline-flex; align-items:center; gap:5px; font-size:12px; }
+.poem-card-stats { min-width:0; flex:1; flex-wrap:wrap; gap:7px 10px !important; color:var(--muted); }
+.poem-card-stats>span { color:var(--muted); font-variant-numeric:tabular-nums; }
+.poem-card-stats>.poem-card-date { flex:none; white-space:nowrap; }
+.poem-card-date>svg { flex:none; }
+.poem-card-link { flex:none; align-self:flex-end; color:var(--accent); }
+.poem-detail-meta { justify-content:center; margin:-12px 0 22px; }
+.poem-page { min-height:calc(100vh - 80px); padding-top:76px; padding-bottom:90px; }
+.poem-page>article { width:min(680px,100%); margin:auto; padding:52px 58px; text-align:center; border:1px solid var(--line); border-radius:28px; background:var(--surface); box-shadow:var(--shadow); }
+.poem-page>article>svg { margin:0 auto 20px; color:var(--accent); }
+.poem-page h1 { margin:16px 0 34px; font:700 var(--detail-title-font-size) "Zen Maru Gothic",sans-serif; }
+.poem-lines { padding:28px 0; border-block:1px solid var(--line); }
+.poem-lines p { margin:16px 0; font:500 19px/2 "Zen Maru Gothic",sans-serif; }
+.poem-note { margin:30px auto; max-width:480px; color:var(--muted); line-height:2; }
+.music-library { padding:0 0 76px; }
+.music-empty { min-height:320px; display:grid; place-items:center; align-content:center; gap:10px; padding:48px; text-align:center; border:0; background:transparent; }
+.music-empty>svg { margin-bottom:8px; color:var(--accent); }
+.music-empty h2 { margin:3px 0; font:600 25px "Zen Maru Gothic",sans-serif; }
+.music-empty p { max-width:470px; margin:0; color:var(--muted); line-height:1.9; }
+.section-empty { grid-column:1/-1; min-height:300px; display:grid; place-items:center; align-content:center; gap:14px; color:var(--muted); text-align:center; }
+.section-empty>svg { color:var(--accent); }
+.section-empty h2 { margin:0; font:600 24px "Zen Maru Gothic",sans-serif; }
+.music-detail-page { padding-top:76px; padding-bottom:90px; }
+.music-detail-page>article { max-width:790px; margin:auto; }
+.music-detail-page h1 { margin:15px 0; font:700 clamp(38px,6vw,62px)/1.3 "Zen Maru Gothic",sans-serif; }
+.music-detail-page .article-intro-copy h1 { text-wrap:wrap; }
+.about-layout { display:grid; grid-template-columns:280px minmax(0,600px); justify-content:center; gap:70px; align-items:center; }
+.about-portrait { display:grid; justify-items:center; gap:18px; }
+.about-portrait>img { width:260px; height:260px; object-fit:cover; border-radius:32px; box-shadow:var(--shadow); }
+.about-portrait-placeholder { width:260px; height:260px; display:grid; place-items:center; border-radius:32px; background:color-mix(in srgb,var(--accent-soft) 76%,var(--surface)); color:var(--accent); box-shadow:var(--shadow); }
+.about-portrait>a { width:44px; height:44px; display:grid; place-items:center; border:1px solid var(--line); border-radius:50%; color:var(--muted); transition:color .25s ease,border-color .25s ease,background-color .25s ease,transform .34s cubic-bezier(.22,1,.36,1); }
+.about-portrait>a:hover,.about-portrait>a:focus-visible { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); transform:translateY(-3px) rotate(-4deg); }
+.about-comments { padding-bottom:76px; }
+.prose-block h2 { font:600 28px "Zen Maru Gothic",sans-serif; }
+.prose-block p { color:var(--muted); line-height:2; }
+.prose-block .outline-button { margin-top:15px; }
+.friend-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:187px; align-items:stretch; gap:18px; }
+.friend-card { --friend-color:#ffb7c5; position:relative; width:100%; min-width:0; min-height:187px; height:187px; align-self:stretch; box-sizing:border-box; container-type:inline-size; display:block; overflow:hidden; padding:0; border:1px solid var(--line); border-radius:22px; background:var(--surface); color:var(--text); box-shadow:0 12px 30px rgba(80,51,95,.18); transition:transform .26s cubic-bezier(.22,1,.36,1),border-color .22s ease,box-shadow .26s ease,background-color .38s cubic-bezier(.22,1,.36,1); }
+.friend-card-layout { --friend-avatar-size:clamp(128px,42cqw,160px); width:100%; height:100%; min-height:0; box-sizing:border-box; display:grid; grid-template-columns:var(--friend-avatar-size) minmax(0,1fr); align-items:center; gap:clamp(20px,3cqw,24px); padding:calc((187px - var(--friend-avatar-size))/2 - 1px); }
+.friend-card:hover,.friend-card:focus-visible { border-color:var(--friend-color); box-shadow:0 0 0 2px color-mix(in srgb,var(--friend-color) 18%,transparent),0 0 16px color-mix(in srgb,var(--friend-color) 18%,transparent),0 18px 38px rgba(80,51,95,.25); transform:translateY(-3px); }
+.friend-card-avatar { width:var(--friend-avatar-size); aspect-ratio:1; justify-self:start; align-self:start; display:grid; place-items:center; overflow:hidden; border:1px solid var(--line); border-radius:18px; background:var(--surface-soft); color:var(--accent); }
+.friend-card-avatar img { width:100%; height:100%; object-fit:cover; }
+.friend-card-avatar b { font:600 34px/1 "Zen Maru Gothic",sans-serif; }
+.friend-card-copy { min-width:0; display:grid; align-content:center; gap:2px; }
+.friend-card-label,.friend-card-description>small { color:var(--accent); font-size:8px; font-weight:700; letter-spacing:.12em; }
+.friend-card-copy>strong { overflow:hidden; color:var(--text); font:700 18px/1.25 "Zen Maru Gothic",sans-serif; text-overflow:ellipsis; white-space:nowrap; }
+.friend-card-description { min-width:0; display:grid; gap:1px; margin-top:1px; }
+.friend-card-description em { min-height:2.8em; display:-webkit-box; overflow:hidden; color:var(--muted); font-size:10px; font-style:normal; line-height:1.4; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+.friend-card-owner { min-width:0; display:flex; align-items:center; gap:5px; margin-top:2px; color:var(--accent); }
+.friend-card-owner>span { min-width:0; display:grid; gap:1px; }
+.friend-card-owner b,.friend-card-owner small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.friend-card-owner b { color:var(--text); font-size:9px; }
+.friend-card-owner small { color:var(--muted); font-size:8px; }
+.friend-card-meta { min-width:0; display:flex; align-items:center; justify-content:flex-start; gap:5px; margin-top:5px; padding-top:6px; border-top:1px solid var(--line); color:var(--muted); font-size:8px; }
+.friend-card-meta>span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.friend-card-meta i { width:7px; height:7px; flex:0 0 7px; border-radius:50%; background:var(--friend-color); }
+@container (max-width:340px) {
+  .friend-card-layout { --friend-avatar-size:clamp(112px,42cqw,132px); gap:20px; padding:calc((187px - var(--friend-avatar-size))/2 - 1px); }
+  .friend-card-copy>strong { font-size:16px; }
+  .friend-card-meta { gap:8px; }
+}
+
+@media (max-width:1050px) {
+  .friend-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
