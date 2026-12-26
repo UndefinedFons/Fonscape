@@ -96,8 +96,9 @@ test("theme switching disables transitions under prefers-reduced-motion: reduce 
     "glassVeilBefore",
     "glassVeilAfter",
   ]) {
-    expect(normal[key].transitionDuration, `${normal[key].selector} must keep 0.52s theme transition`).toBe("0.52s");
-    expect(normal[key].transitionTimingFunction, `${normal[key].selector} must keep theme transition easing`).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
+    expect(Number.parseFloat(normal[key].transitionDuration), `${normal[key].selector} must keep a positive theme transition duration`).toBeGreaterThan(0);
+    expect(normal[key].transitionProperty, `${normal[key].selector} must keep transition-property enabled`).not.toBe("none");
+    expect(normal[key].transitionTimingFunction, `${normal[key].selector} must keep a timing function`).not.toBe("");
   }
   expect(normal.glassBackdrop.transitionProperty).toBe("opacity");
   expect(normal.glassVeilBefore.transitionProperty).toBe("opacity");

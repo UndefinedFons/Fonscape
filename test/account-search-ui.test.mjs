@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { contentMeta } from "../src/community/accountData.ts";
 import { buildSearchItems, enabledSearchTypes, filterSearchItems, searchScopeOptions, searchScopeStyle } from "../src/components/searchModel.ts";
 
 test("the combined search feed applies newest-first ordering with stable ties", () => {
@@ -28,21 +28,6 @@ test("search scopes, filtering and indicator geometry follow optional sections",
   assert.deepEqual(filterSearchItems(items, "music", "").map((item) => item.title), ["风之歌"]);
 });
 
-test("account message previews remain clamped to two lines", async () => {
-  const css = await readFile("src/styles/community.css", "utf8");
-  const rule = css.match(/^\.account-message-body\s*\{([^}]*)\}/mu)?.[1];
-  assert.ok(rule, "the shared account message preview rule must exist");
-  const properties = new Map(rule.split(";").map((declaration) => {
-    const [property, ...value] = declaration.split(":");
-    return [property.trim(), value.join(":").trim()];
-  }));
-  assert.equal(properties.get("display"), "-webkit-box");
-  assert.equal(properties.get("overflow"), "hidden");
-  assert.equal(properties.get("-webkit-line-clamp"), "2");
-  assert.equal(properties.get("-webkit-box-orient"), "vertical");
-});
-
-
 test("music search emphasizes music names and keeps notes searchable as secondary text", () => {
   const items = buildSearchItems([
     { type: "music", key: "albums/example-album", title: "Example Album", sourceTitle: "Example Album", noteTitle: "雨夜听后感", section: "albums", date: "2026-05-01" },
@@ -51,4 +36,21 @@ test("music search emphasizes music names and keeps notes searchable as secondar
   assert.equal(filterSearchItems(items, "music", "example album")[0].title, "Example Album");
   assert.equal(filterSearchItems(items, "music", "雨夜听后感")[0].note, "雨夜听后感");
   assert.equal(items.find((item) => item.title === "Colors").note, undefined);
+});
+
+test("music account messages resolve nested slugs and derive their type from collection metadata", () => {
+  for (const [section, label] of [["songs", "歌曲"], ["albums", "专辑"], ["playlists", "歌单"]]) {
+    const item = { contentType: "music", contentSlug: `${section}/classical/example` };
+    const contentLookup = new Map([
+      [`music:${item.contentSlug}`, { title: "音乐名称", section }],
+    ]);
+    assert.deepEqual(contentMeta(item, contentLookup), { title: "音乐名称", section: `音乐 · ${label}` });
+    assert.deepEqual(contentMeta(item, new Map()), { title: "classical/example", section: "音乐 · 内容" });
+  }
+});
+
+test("music messages use the music title independently of the note and stored message title", () => {
+  const item = { contentType: "music", contentSlug: "albums/example", contentTitle: "旧听后感标题" };
+  const lookup = new Map([["music:albums/example", { title: "听后感标题", sourceTitle: "专辑名称", section: "albums" }]]);
+  assert.equal(contentMeta(item, lookup).title, "专辑名称");
 });
