@@ -3,7 +3,8 @@ import { ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
 import { ArrowRight } from "@phosphor-icons/react/ArrowRight";
 import { FolderOpen } from "@phosphor-icons/react/FolderOpen";
 import { Hash } from "@phosphor-icons/react/Hash";
-import { lazy, use, useEffect, useMemo } from "react";
+import { use, useEffect, useMemo } from "react";
+import { retryableLazy } from "../components/AppErrorBoundary.tsx";
 import { ArticleMusicPlayer } from "../ArticleMusicPlayer.tsx";
 import { CommentsSection } from "../community/CommentsSection.tsx";
 import { PostMeta } from "../components/Cards.tsx";
@@ -16,7 +17,7 @@ import { ZoomableImage } from "../ZoomableImage.tsx";
 import { NotFound } from "./NotFound.tsx";
 import { routeHref } from "../routes.ts";
 
-const RichArticleContent = lazy(() => import("../RichArticleContent.tsx").then((module) => ({ default: module.RichArticleContent })));
+const RichArticleContent = retryableLazy(async () => (await import("../RichArticleContent.tsx")).RichArticleContent);
 
 export function ArticlePage({ slug, stats, onView, onOutline, onStatsTargets, onCommentStats }: { slug: string; stats: ContentStats; onView: (type: ContentType, slug: string) => void; onOutline: (items: ArticleOutlineItem[]) => void; onStatsTargets: OnStatsTargets; onCommentStats: OnStatsChange }) {
   const post = use(loadPost(slug));

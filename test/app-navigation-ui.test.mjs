@@ -572,3 +572,32 @@ test("navigation loads content on press and commits the target hero while conten
     descriptor.pageChunkCount = previous;
   }
 });
+
+for (const failure of ["read", "write"]) {
+  test(`theme and glass controls remain usable when storage ${failure} fails`, async () => {
+    const { document } = harness.installDom("/");
+    installFetch();
+    if (failure === "read") {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get() { throw new DOMException("Storage blocked", "SecurityError"); },
+      });
+    } else {
+      globalThis.localStorage = {
+        getItem: () => null,
+        setItem() { throw new DOMException("Storage full", "QuotaExceededError"); },
+      };
+    }
+
+    await harness.mountApp();
+    const { dataset } = document.documentElement;
+    assert.equal(dataset.theme, "light");
+    assert.equal(dataset.glass, "on");
+    await act(async () => document.querySelector('[aria-label="切换主题"]').click());
+    await waitFor(() => assert.equal(dataset.theme, "dark"));
+    await act(async () => document.querySelector('[aria-label="打开显示设置"]').click());
+    await waitFor(() => assert.ok(document.querySelector('[aria-label="显示设置"] [aria-pressed]')));
+    await act(async () => document.querySelector('[aria-label="显示设置"] [aria-pressed]').click());
+    assert.equal(dataset.glass, "off");
+  });
+}

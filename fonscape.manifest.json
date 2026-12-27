@@ -67,6 +67,7 @@
       "tsconfig.scripts.json",
       "vite.config.mjs",
       "worker/**",
+      "src/browserStorage.ts",
       "src/musicTypes.ts",
       "src/musicLyrics.ts",
       "src/musicSession.ts",

@@ -1,6 +1,7 @@
 import "../styles/music.css";
 import type { ContentStats, ContentType, OnStatsChange, OnStatsTargets } from "../types.ts";
-import { lazy, use, useEffect, useLayoutEffect, useRef } from "react";
+import { use, useEffect, useLayoutEffect, useRef } from "react";
+import { retryableLazy } from "../components/AppErrorBoundary.tsx";
 import { Disc } from "@phosphor-icons/react/Disc";
 import { MusicStage } from "../components/MusicStage.tsx";
 import { MusicRecord } from "../components/MusicRecord.tsx";
@@ -16,7 +17,7 @@ import { useProgressiveCollection } from "../useProgressiveCollection.ts";
 import { sortMusicLibrary } from "./musicContent.ts";
 import { NotFound } from "./NotFound.tsx";
 
-const RichArticleContent = lazy(() => import("../RichArticleContent.tsx").then((module) => ({ default: module.RichArticleContent })));
+const RichArticleContent = retryableLazy(async () => (await import("../RichArticleContent.tsx")).RichArticleContent);
 
 export function MusicPage({ onStatsTargets }: { query: string; stats: ContentStats; onStatsTargets: OnStatsTargets }) {
   const session = useMusicSession();

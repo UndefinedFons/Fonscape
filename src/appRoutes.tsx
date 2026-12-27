@@ -3,8 +3,9 @@ import { Feather } from "@phosphor-icons/react/Feather";
 import { LinkSimple } from "@phosphor-icons/react/LinkSimple";
 import { MusicNotes } from "@phosphor-icons/react/MusicNotes";
 import { UserCircle } from "@phosphor-icons/react/UserCircle";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import type { ReactNode } from "react";
+import { retryableLazy } from "./components/AppErrorBoundary.tsx";
 import { loadCollectionPageChunk, loadMusicReview, loadPoem, loadPost, siteConfig } from "./content/index.ts";
 import { PageHero } from "./components/PageHero.tsx";
 import { replaceRouteWithHome, returnFromDetail } from "./routeState.ts";
@@ -56,19 +57,19 @@ function PrimaryRoute({ path, children }: { path: PrimaryRoutePath; children: Re
   return <main className={path === "/about" ? "about-page" : path === "/music" ? "music-page" : undefined}><PageHero {...primaryRouteShells[path]} /><Suspense fallback={null}>{children}</Suspense></main>;
 }
 
-export const AboutPage = lazy(() => loadAboutModule().then((module) => ({ default: module.AboutPage })));
-export const AdminSetupPage = lazy(() => loadAdminSetupModule().then((module) => ({ default: module.AdminSetupPage })));
-export const ArticlePage = lazy(() => loadArticleModule().then((module) => ({ default: module.ArticlePage })));
-export const SearchDialog = lazy(() => loadDialogsModule().then((module) => ({ default: module.SearchDialog })));
-export const SettingsDialog = lazy(() => loadDialogsModule().then((module) => ({ default: module.SettingsDialog })));
-export const FriendsPage = lazy(() => loadFriendsModule().then((module) => ({ default: module.FriendsPage })));
-export const MusicPage = lazy(() => loadMusicModule().then((module) => ({ default: module.MusicPage })));
-export const MusicDetailPage = lazy(() => loadMusicDetailModule().then((module) => ({ default: module.MusicDetailPage })));
-export const PoemPage = lazy(() => loadPoemModule().then((module) => ({ default: module.PoemPage })));
-const PoemComments = lazy(() => loadPoemModule().then((module) => ({ default: module.PoemComments })));
-export const PoemsPage = lazy(() => loadPoemsModule().then((module) => ({ default: module.PoemsPage })));
-export const PostsPage = lazy(() => loadPostsModule().then((module) => ({ default: module.PostsPage })));
-export const AccountDialog = lazy(() => loadAccountModule().then((module) => ({ default: module.AccountDialog })));
+export const AboutPage = retryableLazy(async () => (await loadAboutModule()).AboutPage);
+export const AdminSetupPage = retryableLazy(async () => (await loadAdminSetupModule()).AdminSetupPage);
+export const ArticlePage = retryableLazy(async () => (await loadArticleModule()).ArticlePage);
+export const SearchDialog = retryableLazy(async () => (await loadDialogsModule()).SearchDialog);
+export const SettingsDialog = retryableLazy(async () => (await loadDialogsModule()).SettingsDialog);
+export const FriendsPage = retryableLazy(async () => (await loadFriendsModule()).FriendsPage);
+export const MusicPage = retryableLazy(async () => (await loadMusicModule()).MusicPage);
+export const MusicDetailPage = retryableLazy(async () => (await loadMusicDetailModule()).MusicDetailPage);
+export const PoemPage = retryableLazy(async () => (await loadPoemModule()).PoemPage);
+const PoemComments = retryableLazy(async () => (await loadPoemModule()).PoemComments);
+export const PoemsPage = retryableLazy(async () => (await loadPoemsModule()).PoemsPage);
+export const PostsPage = retryableLazy(async () => (await loadPostsModule()).PostsPage);
+export const AccountDialog = retryableLazy(async () => (await loadAccountModule()).AccountDialog);
 
 export function preloadDialogs() {
   return loadDialogsModule().catch(() => {});
