@@ -188,10 +188,83 @@ export function ArticleMusicPlayer({ track, autoplay = true }: { track: PlayerTr
   const artist = displayTrack.artist || "";
   const loadingLabel = resolutionState === "error" || playbackError ? "加载失败" : resolutionState === "loading" ? "正在解析" : autoplayBlocked ? "点击播放" : buffering ? "正在加载" : "";
 
-  return <section className={`article-music-player${volumeOpen ? " has-volume-open" : ""}`} aria-label={`文章配乐：${title}`}>
-    <div className={`article-music-art${displayTrack.cover ? "" : " article-music-art--vinyl"}`}>{displayTrack.cover ? <img {...coverImage} alt={`${title}的音乐封面`} /> : <Disc size={46} weight="duotone" aria-label="默认黑胶唱片封面" />}<button className={`article-music-toggle${playing ? " is-playing" : ""}`} type="button" onClick={togglePlayback} aria-label={playing ? "暂停文章配乐" : "播放文章配乐"} aria-pressed={playing}><span className="article-music-toggle-icon article-music-toggle-icon--play"><Play size={18} weight="fill" /></span><span className="article-music-toggle-icon article-music-toggle-icon--pause"><Pause size={18} weight="fill" /></span></button></div>
-    <div className="article-music-copy"><span className="article-music-kicker"><MusicNotes size={14} weight="duotone" />文章配乐{loadingLabel && <em>{loadingLabel}</em>}</span><strong>{title}</strong><small>{artist}</small><div className="article-music-timeline"><time>{formatAudioTime(currentTime)}</time><input type="range" min="0" max={duration || 0} step="0.1" value={Math.min(currentTime, duration || 0)} onInput={seek} onChange={seek} aria-label="文章配乐播放进度" style={{ "--music-progress": `${progress}%` } as CSSProperties} /><time>{formatAudioTime(duration)}</time></div></div>
-    <div className={`article-music-volume${volumeOpen ? " is-open" : ""}`}><button type="button" onClick={() => setVolumeOpen((value) => !value)} aria-label={volumeOpen ? "收起文章配乐音量" : "调节文章配乐音量"} aria-expanded={volumeOpen}><span className="icon-swap article-music-volume-icon" key={volumeOpen ? "close" : "volume"}>{volumeOpen ? <X size={17} /> : <SpeakerHigh size={17} />}</span></button></div>
-    <div className="article-music-volume-panel" aria-hidden={!volumeOpen}><SpeakerHigh size={17} /><input type="range" min="0" max="1" step="0.01" value={volume} onInput={changeVolume} onChange={changeVolume} aria-label="文章配乐音量" tabIndex={volumeOpen ? 0 : -1} style={{ "--music-volume": `${volumeProgress}%` } as CSSProperties} /><span>{Math.round(volumeProgress)}%</span></div>
-  </section>;
+  return (
+    <section
+      className={`article-music-player${volumeOpen ? " has-volume-open" : ""}`}
+      aria-label={`文章配乐：${title}`}
+    >
+      <div className={`article-music-art${displayTrack.cover ? "" : " article-music-art--vinyl"}`}>
+        {displayTrack.cover ? (
+          <img {...coverImage} alt={`${title}的音乐封面`} />
+        ) : (
+          <Disc size={46} weight="duotone" aria-label="默认黑胶唱片封面" />
+        )}
+        <button
+          className={`article-music-toggle${playing ? " is-playing" : ""}`}
+          type="button"
+          onClick={togglePlayback}
+          aria-label={playing ? "暂停文章配乐" : "播放文章配乐"}
+          aria-pressed={playing}
+        >
+          <span className="article-music-toggle-icon article-music-toggle-icon--play">
+            <Play size={18} weight="fill" />
+          </span>
+          <span className="article-music-toggle-icon article-music-toggle-icon--pause">
+            <Pause size={18} weight="fill" />
+          </span>
+        </button>
+      </div>
+      <div className="article-music-copy">
+        <span className="article-music-kicker">
+          <MusicNotes size={14} weight="duotone" />
+          文章配乐{loadingLabel && <em>{loadingLabel}</em>}
+        </span>
+        <strong>{title}</strong>
+        <small>{artist}</small>
+        <div className="article-music-timeline">
+          <time>{formatAudioTime(currentTime)}</time>
+          <input
+            type="range"
+            min="0"
+            max={duration || 0}
+            step="0.1"
+            value={Math.min(currentTime, duration || 0)}
+            onInput={seek}
+            onChange={seek}
+            aria-label="文章配乐播放进度"
+            style={{ "--music-progress": `${progress}%` } as CSSProperties}
+          />
+          <time>{formatAudioTime(duration)}</time>
+        </div>
+      </div>
+      <div className={`article-music-volume${volumeOpen ? " is-open" : ""}`}>
+        <button
+          type="button"
+          onClick={() => setVolumeOpen((value) => !value)}
+          aria-label={volumeOpen ? "收起文章配乐音量" : "调节文章配乐音量"}
+          aria-expanded={volumeOpen}
+        >
+          <span className="icon-swap article-music-volume-icon" key={volumeOpen ? "close" : "volume"}>
+            {volumeOpen ? <X size={17} /> : <SpeakerHigh size={17} />}
+          </span>
+        </button>
+      </div>
+      <div className="article-music-volume-panel" aria-hidden={!volumeOpen}>
+        <SpeakerHigh size={17} />
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          value={volume}
+          onInput={changeVolume}
+          onChange={changeVolume}
+          aria-label="文章配乐音量"
+          tabIndex={volumeOpen ? 0 : -1}
+          style={{ "--music-volume": `${volumeProgress}%` } as CSSProperties}
+        />
+        <span>{Math.round(volumeProgress)}%</span>
+      </div>
+    </section>
+  );
 }

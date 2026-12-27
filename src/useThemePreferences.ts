@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { readStorage, writeStorage } from "./browserStorage.ts";
 
 export function useThemePreferences(appShellRef: RefObject<HTMLDivElement | null>) {
-  const [theme, setTheme] = useState(() => localStorage.getItem("theme") || "light");
+  const [theme, setTheme] = useState(() => readStorage("localStorage", "theme") || "light");
   const pendingThemeRef = useRef<string | null>(null);
   const themeFrameRef = useRef(0);
   const themeTimerRef = useRef(0);
   const themeVisibleNodesRef = useRef<Element[]>([]);
-  const [glassEnabled, setGlassEnabled] = useState(() => localStorage.getItem("fonscape:glass") !== "false");
+  const [glassEnabled, setGlassEnabled] = useState(() => readStorage("localStorage", "fonscape:glass") !== "false");
   const [glassTransition, setGlassTransition] = useState<"on" | "off" | null>(null);
   const glassTransitionTimerRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("theme", theme);
+    writeStorage("localStorage", "theme", theme);
   }, [theme]);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.glass = glassEnabled ? "on" : "off";
     if (glassTransition) document.documentElement.dataset.glassTransition = glassTransition;
     else delete document.documentElement.dataset.glassTransition;
-    localStorage.setItem("fonscape:glass", String(glassEnabled));
+    writeStorage("localStorage", "fonscape:glass", String(glassEnabled));
   }, [glassEnabled, glassTransition]);
 
   const handleGlassChange = useCallback((enabled: boolean) => {
@@ -61,7 +62,7 @@ export function useThemePreferences(appShellRef: RefObject<HTMLDivElement | null
       themeFrameRef.current = 0;
       pendingThemeRef.current = null;
       document.documentElement.dataset.theme = nextTheme;
-      localStorage.setItem("theme", nextTheme);
+      writeStorage("localStorage", "theme", nextTheme);
       setTheme(nextTheme);
       themeTimerRef.current = window.setTimeout(() => {
         themeTimerRef.current = 0;

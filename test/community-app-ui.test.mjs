@@ -314,3 +314,55 @@ test("signed-in profile opens without title requests and message tab remains ava
     restoreSearchChunks();
   }
 });
+
+async function mountStats() {
+  harness.installDom("/");
+  const { useContentStats } = await harness.viteServer.ssrLoadModule("/src/useContentStats.ts");
+  let stats;
+  function Probe() {
+    stats = useContentStats();
+    return null;
+  }
+  await harness.mountComponent(createElement(Probe));
+  return () => stats;
+}
+
+test("late statistics preserve newer views and comment deletions while filling untouched fields", async () => {
+  const stats = await mountStats();
+  const snapshot = Promise.withResolvers();
+  globalThis.fetch = async (url) => url === "/api/content/view" ? makeResponse({ views: 11 }) : snapshot.promise;
+  const pending = stats().requestContentStats(["first", "second", "third"].map((slug) => ({ type: "post", slug })));
+  await act(async () => {
+    await stats().recordContentView("post", "first");
+    stats().updateCommentStats("post", "first", 3);
+    stats().updateCommentStats("post", "second", 0);
+  });
+  await act(async () => {
+    snapshot.resolve(makeResponse({ stats: { post: {
+      first: { views: 10, comments: 2 },
+      second: { views: 8, comments: 1 },
+      third: { views: 7, comments: 6 },
+    } } }));
+    await pending;
+  });
+  assert.deepEqual(stats().contentStats.post, {
+    first: { views: 11, comments: 3 },
+    second: { views: 8, comments: 0 },
+    third: { views: 7, comments: 6 },
+  });
+});
+
+test("view recording retries failures and deduplicates successes without session storage", async () => {
+  const stats = await mountStats();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    get() { throw new DOMException("Storage blocked", "SecurityError"); },
+  });
+  let calls = 0;
+  globalThis.fetch = async () => ++calls === 1 ? makeResponse({}, 503) : makeResponse({ views: 4 });
+  await act(async () => {
+    for (let i = 0; i < 3; i++) await stats().recordContentView("post", "first");
+  });
+  assert.equal(calls, 2);
+  assert.equal(stats().contentStats.post.first.views, 4);
+});

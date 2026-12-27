@@ -218,3 +218,34 @@ test("a failed later collection chunk preserves loaded items and retries the sam
     restore();
   }
 });
+
+test("retry loads a failed route module again without reloading the application", async (t) => {
+  let attempts = 0;
+  const fixture = await createTestViteServer({ plugins: [{
+    name: "transient-about-module",
+    enforce: "pre",
+    load(id) {
+      if (!id.endsWith("/pages/AboutPage.tsx")) return null;
+      if (++attempts === 1) throw new Error("temporary module failure");
+      return 'export function AboutPage() { return "关于页面已恢复"; }';
+    },
+  }] });
+  const { restore } = installJsdom();
+  const root = createRoot(document.getElementById("root"), { onCaughtError() {} });
+  t.mock.method(console, "error", () => {});
+  try {
+    const { RouteErrorBoundary } = await fixture.ssrLoadModule("/src/components/AppErrorBoundary.tsx");
+    const { AboutPage } = await fixture.ssrLoadModule("/src/appRoutes.tsx");
+    await act(async () => root.render(createElement(RouteErrorBoundary, null,
+      createElement(Suspense, { fallback: "加载中" }, createElement(AboutPage)))));
+    await waitFor(() => assert.equal(document.querySelector("button")?.textContent, "重试"));
+    assert.equal(attempts, 1);
+    await act(async () => document.querySelector("button").click());
+    await waitFor(() => assert.equal(document.body.textContent, "关于页面已恢复"));
+    assert.equal(attempts, 2);
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+    await fixture.close();
+  }
+});

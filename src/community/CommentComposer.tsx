@@ -158,7 +158,57 @@ export function CommentComposer({ targetType, slug, parent, onCancel, onCreated 
       setBusy(false);
     }
   };
-  return <form className={`comment-composer${parent ? " comment-composer--reply" : ""}`} onSubmit={submit}><div className="comment-composer-head"><Avatar user={viewer} size="small" /><span>{parent ? `回复 ${parent.author.nickname}` : `以 ${viewer.nickname} 的身份评论`}</span>{onCancel && <button type="button" aria-label="取消回复" onClick={onCancel}><X size={16} /></button>}</div><div className="comment-textarea-shell"><textarea ref={composerField} value={body} onChange={(event) => { setBody(event.target.value); resizeComposer(event.currentTarget); }} onFocus={(event) => requestAnimationFrame(() => refreshScrollbar(event.target))} onBlur={() => setScrollbar((current) => ({ ...current, visible: false }))} onScroll={(event) => refreshScrollbar(event.currentTarget)} onWheel={containFocusedWheel} onTouchMove={containFocusedTouch} maxLength={500} rows={parent ? 2 : 3} placeholder={parent ? "写下回复…" : "在这里留下你的想法…"} required /><span className={`comment-textarea-scrollbar${scrollbar.visible ? " is-visible" : ""}`} style={({ "--comment-thumb-size": `${scrollbar.size}%`, "--comment-thumb-top": `${scrollbar.top}%` })} onPointerDown={startScrollbarDrag} onPointerMove={continueScrollbarDrag} onPointerUp={finishScrollbarDrag} onPointerCancel={finishScrollbarDrag} aria-hidden="true"><i /></span></div><div className="comment-composer-foot"><span>{body.length} / 500</span>{error && <p role="alert">{error}</p>}<button className="community-primary-button" type="submit" disabled={busy || !body.trim()}>{busy ? "发送中…" : "发表"}<PaperPlaneTilt size={16} /></button></div></form>;
+  return (
+    <form className={`comment-composer${parent ? " comment-composer--reply" : ""}`} onSubmit={submit}>
+      <div className="comment-composer-head">
+        <Avatar user={viewer} size="small" />
+        <span>{parent ? `回复 ${parent.author.nickname}` : `以 ${viewer.nickname} 的身份评论`}</span>
+        {onCancel && (
+          <button type="button" aria-label="取消回复" onClick={onCancel}>
+            <X size={16} />
+          </button>
+        )}
+      </div>
+      <div className="comment-textarea-shell">
+        <textarea
+          ref={composerField}
+          value={body}
+          onChange={(event) => {
+            setBody(event.target.value);
+            resizeComposer(event.currentTarget);
+          }}
+          onFocus={(event) => requestAnimationFrame(() => refreshScrollbar(event.target))}
+          onBlur={() => setScrollbar((current) => ({ ...current, visible: false }))}
+          onScroll={(event) => refreshScrollbar(event.currentTarget)}
+          onWheel={containFocusedWheel}
+          onTouchMove={containFocusedTouch}
+          maxLength={500}
+          rows={parent ? 2 : 3}
+          placeholder={parent ? "写下回复…" : "在这里留下你的想法…"}
+          required
+        />
+        <span
+          className={`comment-textarea-scrollbar${scrollbar.visible ? " is-visible" : ""}`}
+          style={{ "--comment-thumb-size": `${scrollbar.size}%`, "--comment-thumb-top": `${scrollbar.top}%` }}
+          onPointerDown={startScrollbarDrag}
+          onPointerMove={continueScrollbarDrag}
+          onPointerUp={finishScrollbarDrag}
+          onPointerCancel={finishScrollbarDrag}
+          aria-hidden="true"
+        >
+          <i />
+        </span>
+      </div>
+      <div className="comment-composer-foot">
+        <span>{body.length} / 500</span>
+        {error && <p role="alert">{error}</p>}
+        <button className="community-primary-button" type="submit" disabled={busy || !body.trim()}>
+          {busy ? "发送中…" : "发表"}
+          <PaperPlaneTilt size={16} />
+        </button>
+      </div>
+    </form>
+  );
 }
 
 export const StableCommentComposer = memo(CommentComposer);

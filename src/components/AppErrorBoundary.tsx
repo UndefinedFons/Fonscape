@@ -1,5 +1,5 @@
-import { Component } from "react";
-import type { ErrorInfo, ReactNode } from "react";
+import { Component, lazy } from "react";
+import type { ComponentType, ErrorInfo, ReactNode } from "react";
 
 interface ErrorBoundaryProps {
   children?: ReactNode;
@@ -44,6 +44,33 @@ export class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundar
   }
 }
 
+class RouteModuleError extends Error {
+  readonly reset: () => void;
+
+  constructor(cause: unknown, reset: () => void) {
+    super("Route module failed to load", { cause });
+    this.reset = reset;
+  }
+}
+
+// React.lazy caches rejections. Replace only the failed component once the
+// boundary catches the error, so retry and later navigation load it afresh.
+export function retryableLazy<Props extends object>(load: () => Promise<ComponentType<Props>>) {
+  function createComponent(): ComponentType<Props> {
+    return lazy(async () => {
+      try {
+        return { default: await load() };
+      } catch (cause) {
+        throw new RouteModuleError(cause, () => { Page = createComponent(); });
+      }
+    });
+  }
+  let Page = createComponent();
+  return function RetryablePage(props: Props) {
+    return <Page {...props} />;
+  };
+}
+
 export class RouteErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { failed: false };
 
@@ -52,6 +79,7 @@ export class RouteErrorBoundary extends Component<ErrorBoundaryProps, ErrorBound
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    if (error instanceof RouteModuleError) error.reset();
     console.error("Fonscape route content failed to render.", error, errorInfo.componentStack);
   }
 

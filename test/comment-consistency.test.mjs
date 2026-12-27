@@ -621,6 +621,34 @@ test("content stats query explicit generic targets without scanning comments", a
   }
 });
 
+test("content stats respect the D1 bind limit and return every target across batches", async () => {
+  const { client, db: baseDb } = await migratedDatabase();
+  const db = {
+    ...baseDb,
+    prepare(sql) {
+      const statement = baseDb.prepare(sql);
+      return {
+        bind(...values) {
+          assert.ok(values.length <= 100, `D1 cannot bind ${values.length} parameters`);
+          return statement.bind(...values);
+        },
+      };
+    },
+  };
+  try {
+    await client.execute("INSERT INTO content_metrics (content_type, content_slug, views, updated_at) VALUES ('post', 'item-99', 17, 1)");
+    const targets = Array.from({ length: 100 }, (_, index) => "target=post:item-" + index);
+    const response = await onRequest(requestContext({ path: ["content", "stats"], db, query: "?" + targets.join("&") }));
+    assert.equal(response.status, 200);
+    const { stats } = await response.json();
+    assert.equal(Object.keys(stats.post).length, 100);
+    assert.deepEqual(stats.post["item-0"], { views: 0, comments: 0 });
+    assert.deepEqual(stats.post["item-99"], { views: 17, comments: 0 });
+  } finally {
+    await client.close();
+  }
+});
+
 test("administrator comments work with an empty rate-limit policy set", async () => {
   const { client, db } = await migratedDatabase();
   try {

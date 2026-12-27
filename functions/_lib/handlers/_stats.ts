@@ -13,6 +13,8 @@ import {
 import type { ContentTarget, DatabaseField, DatabaseRow, RequestContext } from "../../types.ts";
 
 const CONTENT_STATS_TARGET_LIMIT = 100;
+// Each target binds two of D1’s 100 parameters per statement.
+const STATS_TARGETS_PER_QUERY = 50;
 const CONTENT_STATS_DEFAULT_LIMIT = 200;
 
 type ContentStatsRequest = { targets: ContentTarget[]; limit?: never } | { targets: null; limit: number };
@@ -73,49 +75,53 @@ function statsFromRows(rows: ContentStatRow[]): ContentStats {
 async function readContentStats(context: RequestContext, url: URL): Promise<ContentStats> {
   const db = requireDatabase(context.env);
   const request = parseContentStatsRequest(url);
-  let result;
   if (request.targets) {
-    const values = request.targets.flatMap((target) => [target.type, target.slug]);
-    const placeholders = request.targets.map(() => "(?, ?)").join(", ");
-    result = await db.prepare(`WITH requested(content_type, content_slug) AS (VALUES ${placeholders})
-      SELECT requested.content_type AS type,
-        requested.content_slug AS slug,
-        COALESCE(metrics.views, 0) AS views,
-        COALESCE(usage.published_comments, 0) AS comments
-      FROM requested
-      LEFT JOIN content_metrics metrics
-        ON metrics.content_type = requested.content_type
-        AND metrics.content_slug = requested.content_slug
-      LEFT JOIN comment_target_usage usage
-        ON usage.content_type = requested.content_type
-        AND usage.content_slug = requested.content_slug`)
-      .bind(...values).all();
-  } else {
-    result = await db.prepare(`SELECT type, slug, views, comments FROM (
-      SELECT metrics.content_type AS type,
-        metrics.content_slug AS slug,
-        COALESCE(metrics.views, 0) AS views,
-        COALESCE(usage.published_comments, 0) AS comments,
-        metrics.updated_at AS updated_at
-      FROM content_metrics metrics
-      LEFT JOIN comment_target_usage usage
-        ON usage.content_type = metrics.content_type
-        AND usage.content_slug = metrics.content_slug
-      UNION ALL
-      SELECT usage.content_type AS type,
-        usage.content_slug AS slug,
-        0 AS views,
-        usage.published_comments AS comments,
-        usage.updated_at AS updated_at
-      FROM comment_target_usage usage
-      LEFT JOIN content_metrics metrics
-        ON metrics.content_type = usage.content_type
-        AND metrics.content_slug = usage.content_slug
-      WHERE metrics.content_type IS NULL
-    )
-    ORDER BY updated_at DESC, type ASC, slug ASC
-    LIMIT ?`).bind(request.limit).all();
+    const rows: ContentStatRow[] = [];
+    for (let index = 0; index < request.targets.length; index += STATS_TARGETS_PER_QUERY) {
+      const targets = request.targets.slice(index, index + STATS_TARGETS_PER_QUERY);
+      const values = targets.flatMap((target) => [target.type, target.slug]);
+      const placeholders = targets.map(() => "(?, ?)").join(", ");
+      const result = await db.prepare(`WITH requested(content_type, content_slug) AS (VALUES ${placeholders})
+        SELECT requested.content_type AS type,
+          requested.content_slug AS slug,
+          COALESCE(metrics.views, 0) AS views,
+          COALESCE(usage.published_comments, 0) AS comments
+        FROM requested
+        LEFT JOIN content_metrics metrics
+          ON metrics.content_type = requested.content_type
+          AND metrics.content_slug = requested.content_slug
+        LEFT JOIN comment_target_usage usage
+          ON usage.content_type = requested.content_type
+          AND usage.content_slug = requested.content_slug`)
+        .bind(...values).all();
+      rows.push(...result.results);
+    }
+    return statsFromRows(rows);
   }
+  const result = await db.prepare(`SELECT type, slug, views, comments FROM (
+    SELECT metrics.content_type AS type,
+      metrics.content_slug AS slug,
+      COALESCE(metrics.views, 0) AS views,
+      COALESCE(usage.published_comments, 0) AS comments,
+      metrics.updated_at AS updated_at
+    FROM content_metrics metrics
+    LEFT JOIN comment_target_usage usage
+      ON usage.content_type = metrics.content_type
+      AND usage.content_slug = metrics.content_slug
+    UNION ALL
+    SELECT usage.content_type AS type,
+      usage.content_slug AS slug,
+      0 AS views,
+      usage.published_comments AS comments,
+      usage.updated_at AS updated_at
+    FROM comment_target_usage usage
+    LEFT JOIN content_metrics metrics
+      ON metrics.content_type = usage.content_type
+      AND metrics.content_slug = usage.content_slug
+    WHERE metrics.content_type IS NULL
+  )
+  ORDER BY updated_at DESC, type ASC, slug ASC
+  LIMIT ?`).bind(request.limit).all();
   return statsFromRows(result.results);
 }
 
