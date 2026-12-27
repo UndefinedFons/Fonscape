@@ -83,17 +83,128 @@ export function App() {
     openAccount(mode);
   }, [openAccount]);
 
-  return <div ref={appShellRef} className="app-shell" style={{
-    "--glass-background-image": `url("${glassBackground.image}")${glassBackground.lqip ? `,url("${glassBackground.lqip}")` : ""}`,
-    "--glass-background-filter": glassBackground.needsSoftening ? "blur(14px) saturate(.86)" : "none",
-    "--glass-background-transform": glassBackground.needsSoftening ? "scale(1.04)" : "none",
-  } as CSSProperties}>
-    <span className="global-glass-backdrop" aria-hidden="true" />
-    <span className="global-glass-veil" aria-hidden="true" />
-    {!isSetupRoute && <Header route={route} theme={theme} menuOpen={menuOpen} onMenu={() => { setArticleOutlineOpen(false); setMenuOpen((value) => !value); }} onTheme={toggleTheme} onSearch={() => { preloadDialogs(); setSearchOpen(true); }} onSearchIntent={preloadDialogs} onSettings={() => { preloadDialogs(); setSettingsOpen(true); }} onSettingsIntent={preloadDialogs} viewer={viewer} onAccount={() => requestAccount(viewer ? "profile" : "login")} onAccountIntent={preloadAccount} hasArticleOutline={hasArticleOutline} articleOutlineOpen={articleOutlineOpen} onArticleOutline={() => { setMenuOpen(false); setArticleOutlineOpen((value) => !value); }} onCloseArticleOutline={() => setArticleOutlineOpen(false)} />}
-    {!isSetupRoute && hasArticleOutline && <ArticleOutlinePopover items={activePostOutline} open={articleOutlineOpen} activeId={activeOutlineId || activePostOutline[0]?.id} onClose={() => setArticleOutlineOpen(false)} onSelect={(item) => { scrollToArticleHeading(item.id); setActiveOutlineId(item.id); setArticleOutlineOpen(false); }} />}
-    <div className={isDetailRoute ? "route-view route-view--detail" : "route-view"} key={route}><RouteErrorBoundary><MemoRouteContent route={route} routeQuery={routeQuery} stats={contentStats} onView={recordContentView} onOutline={setActivePostOutline} onRequestStats={requestContentStats} onCommentStats={updateCommentStats} isRetiredAdminRoute={isRetiredAdmin} routeEnabled={routeEnabled} /></RouteErrorBoundary></div>{!isSetupRoute && <><Footer /><DialogFrame kind="search" open={searchOpen} onClose={() => setSearchOpen(false)} label="搜索博客内容">{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="search" onShown={markLoadingShown} />}><RouteErrorBoundary><SearchDialog onClose={requestClose} /></RouteErrorBoundary></Suspense>}</DialogFrame><DialogFrame kind="settings" open={settingsOpen} onClose={() => setSettingsOpen(false)} label="显示设置">{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="settings" onShown={markLoadingShown} />}><SettingsDialog glassEnabled={glassEnabled} onGlassChange={handleGlassChange} onClose={requestClose} /></Suspense>}</DialogFrame>{siteConfig.showCommunity && <DialogFrame kind="account" open={accountOpen} onClose={closeAccount} label={viewer ? "个人中心" : "账户登录"}>{(requestClose, markLoadingShown) => <Suspense fallback={<DialogSkeleton kind="account" onShown={markLoadingShown} />}><AccountDialog onClose={requestClose} /></Suspense>}</DialogFrame>}{siteConfig.showCommunity && accountNotice && <aside className="community-account-notice" role="alert"><div><strong>账户通知</strong><p>{accountNotice}</p></div><button type="button" onClick={() => dismissAccountNotice()}>知道了</button></aside>}</>}
-  </div>;
+  return (
+    <div
+      ref={appShellRef}
+      className="app-shell"
+      style={
+        {
+          "--glass-background-image": `url("${glassBackground.image}")${glassBackground.lqip ? `,url("${glassBackground.lqip}")` : ""}`,
+          "--glass-background-filter": glassBackground.needsSoftening ? "blur(14px) saturate(.86)" : "none",
+          "--glass-background-transform": glassBackground.needsSoftening ? "scale(1.04)" : "none",
+        } as CSSProperties
+      }
+    >
+      <span className="global-glass-backdrop" aria-hidden="true" />
+      <span className="global-glass-veil" aria-hidden="true" />
+      {!isSetupRoute && (
+        <Header
+          route={route}
+          theme={theme}
+          menuOpen={menuOpen}
+          onMenu={() => {
+            setArticleOutlineOpen(false);
+            setMenuOpen((value) => !value);
+          }}
+          onTheme={toggleTheme}
+          onSearch={() => {
+            preloadDialogs();
+            setSearchOpen(true);
+          }}
+          onSearchIntent={preloadDialogs}
+          onSettings={() => {
+            preloadDialogs();
+            setSettingsOpen(true);
+          }}
+          onSettingsIntent={preloadDialogs}
+          viewer={viewer}
+          onAccount={() => requestAccount(viewer ? "profile" : "login")}
+          onAccountIntent={preloadAccount}
+          hasArticleOutline={hasArticleOutline}
+          articleOutlineOpen={articleOutlineOpen}
+          onArticleOutline={() => {
+            setMenuOpen(false);
+            setArticleOutlineOpen((value) => !value);
+          }}
+          onCloseArticleOutline={() => setArticleOutlineOpen(false)}
+        />
+      )}
+      {!isSetupRoute && hasArticleOutline && (
+        <ArticleOutlinePopover
+          items={activePostOutline}
+          open={articleOutlineOpen}
+          activeId={activeOutlineId || activePostOutline[0]?.id}
+          onClose={() => setArticleOutlineOpen(false)}
+          onSelect={(item) => {
+            scrollToArticleHeading(item.id);
+            setActiveOutlineId(item.id);
+            setArticleOutlineOpen(false);
+          }}
+        />
+      )}
+      <div className={isDetailRoute ? "route-view route-view--detail" : "route-view"} key={route}>
+        <RouteErrorBoundary>
+          <MemoRouteContent
+            route={route}
+            routeQuery={routeQuery}
+            stats={contentStats}
+            onView={recordContentView}
+            onOutline={setActivePostOutline}
+            onRequestStats={requestContentStats}
+            onCommentStats={updateCommentStats}
+            isRetiredAdminRoute={isRetiredAdmin}
+            routeEnabled={routeEnabled}
+          />
+        </RouteErrorBoundary>
+      </div>
+      {!isSetupRoute && (
+        <>
+          <Footer />
+          <DialogFrame kind="search" open={searchOpen} onClose={() => setSearchOpen(false)} label="搜索博客内容">
+            {(requestClose, markLoadingShown) => (
+              <Suspense fallback={<DialogSkeleton kind="search" onShown={markLoadingShown} />}>
+                <RouteErrorBoundary>
+                  <SearchDialog onClose={requestClose} />
+                </RouteErrorBoundary>
+              </Suspense>
+            )}
+          </DialogFrame>
+          <DialogFrame kind="settings" open={settingsOpen} onClose={() => setSettingsOpen(false)} label="显示设置">
+            {(requestClose, markLoadingShown) => (
+              <Suspense fallback={<DialogSkeleton kind="settings" onShown={markLoadingShown} />}>
+                <SettingsDialog glassEnabled={glassEnabled} onGlassChange={handleGlassChange} onClose={requestClose} />
+              </Suspense>
+            )}
+          </DialogFrame>
+          {siteConfig.showCommunity && (
+            <DialogFrame
+              kind="account"
+              open={accountOpen}
+              onClose={closeAccount}
+              label={viewer ? "个人中心" : "账户登录"}
+            >
+              {(requestClose, markLoadingShown) => (
+                <Suspense fallback={<DialogSkeleton kind="account" onShown={markLoadingShown} />}>
+                  <AccountDialog onClose={requestClose} />
+                </Suspense>
+              )}
+            </DialogFrame>
+          )}
+          {siteConfig.showCommunity && accountNotice && (
+            <aside className="community-account-notice" role="alert">
+              <div>
+                <strong>账户通知</strong>
+                <p>{accountNotice}</p>
+              </div>
+              <button type="button" onClick={() => dismissAccountNotice()}>
+                知道了
+              </button>
+            </aside>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 export { preloadRoute } from "./appRoutes.tsx";

@@ -121,16 +121,146 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try { await logout(); onClose(); } finally { setBusy(false); }
   };
-  const centerBody = <>
-    {crop && <AvatarCropper crop={crop} onChange={setCrop} onCancel={() => setCrop(null)} onApply={applyCrop} busy={busy} />}
-    {!crop && <><div className={`account-mode-tabs account-mode-tabs--center${adminTabs ? " account-mode-tabs--admin" : ""}`} data-active={tab} role="tablist" aria-label="个人中心"><button type="button" role="tab" aria-selected={tab === "profile"} className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>个人资料</button><button type="button" role="tab" aria-selected={tab === "comments"} className={tab === "comments" ? "active" : ""} onClick={() => setTab("comments")}>我的消息</button>{adminTabs && <button type="button" role="tab" aria-selected={tab === "received"} className={tab === "received" ? "active" : ""} onClick={() => setTab("received")}><span>收到评论</span>{viewer.unreadAdminComments > 0 && <em>{viewer.unreadAdminComments > 99 ? "99+" : viewer.unreadAdminComments}</em>}</button>}<button type="button" role="tab" aria-selected={tab === "replies"} className={tab === "replies" ? "active" : ""} onClick={() => setTab("replies")}><span>收到回复</span>{viewer.unreadReplies > 0 && <em>{viewer.unreadReplies > 99 ? "99+" : viewer.unreadReplies}</em>}</button></div>
-    <div className="account-tab-panel">
-      {tab === "profile" ? <form className="community-form account-profile-form" onSubmit={saveProfile}><label><span>公开昵称</span><span className="community-input"><UserCircle size={18} /><input value={nickname} onChange={(event) => setNickname(event.target.value)} minLength={1} maxLength={10} required /></span></label><label><span>登录账户</span><span className="community-input is-readonly"><At size={18} /><input value={viewer.username} readOnly /></span></label>{message && <p className="community-form-message" role="status">{message}</p>}<button className="account-nickname-save" type="submit" disabled={busy || nickname.trim() === viewer.nickname}>保存昵称</button></form> : titleIndex.loading || (!titleIndex.items && !titleIndex.error) ? <div className="community-skeleton" role="status" aria-label="正在加载内容标题"><i /><i /><i /></div> : titleIndex.error ? <p className="community-inline-error" role="alert">内容标题暂时无法加载。<button type="button" onClick={() => setTitleIndexAttempt((attempt) => attempt + 1)}>重试</button></p> : tab === "comments" ? <MyMessages contentLookup={contentLookup} onClose={onClose} /> : tab === "received" ? <ReceivedComments contentLookup={contentLookup} onClose={onClose} /> : <MyReplies contentLookup={contentLookup} onClose={onClose} />}
+  const centerBody = (
+    <>
+      {crop && (
+        <AvatarCropper crop={crop} onChange={setCrop} onCancel={() => setCrop(null)} onApply={applyCrop} busy={busy} />
+      )}
+      {!crop && (
+        <>
+          <div
+            className={`account-mode-tabs account-mode-tabs--center${adminTabs ? " account-mode-tabs--admin" : ""}`}
+            data-active={tab}
+            role="tablist"
+            aria-label="个人中心"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "profile"}
+              className={tab === "profile" ? "active" : ""}
+              onClick={() => setTab("profile")}
+            >
+              个人资料
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "comments"}
+              className={tab === "comments" ? "active" : ""}
+              onClick={() => setTab("comments")}
+            >
+              我的消息
+            </button>
+            {adminTabs && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "received"}
+                className={tab === "received" ? "active" : ""}
+                onClick={() => setTab("received")}
+              >
+                <span>收到评论</span>
+                {viewer.unreadAdminComments > 0 && (
+                  <em>{viewer.unreadAdminComments > 99 ? "99+" : viewer.unreadAdminComments}</em>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "replies"}
+              className={tab === "replies" ? "active" : ""}
+              onClick={() => setTab("replies")}
+            >
+              <span>收到回复</span>
+              {viewer.unreadReplies > 0 && <em>{viewer.unreadReplies > 99 ? "99+" : viewer.unreadReplies}</em>}
+            </button>
+          </div>
+          <div className="account-tab-panel">
+            {tab === "profile" ? (
+              <form className="community-form account-profile-form" onSubmit={saveProfile}>
+                <label>
+                  <span>公开昵称</span>
+                  <span className="community-input">
+                    <UserCircle size={18} />
+                    <input
+                      value={nickname}
+                      onChange={(event) => setNickname(event.target.value)}
+                      minLength={1}
+                      maxLength={10}
+                      required
+                    />
+                  </span>
+                </label>
+                <label>
+                  <span>登录账户</span>
+                  <span className="community-input is-readonly">
+                    <At size={18} />
+                    <input value={viewer.username} readOnly />
+                  </span>
+                </label>
+                {message && (
+                  <p className="community-form-message" role="status">
+                    {message}
+                  </p>
+                )}
+                <button
+                  className="account-nickname-save"
+                  type="submit"
+                  disabled={busy || nickname.trim() === viewer.nickname}
+                >
+                  保存昵称
+                </button>
+              </form>
+            ) : titleIndex.loading || (!titleIndex.items && !titleIndex.error) ? (
+              <div className="community-skeleton" role="status" aria-label="正在加载内容标题">
+                <i />
+                <i />
+                <i />
+              </div>
+            ) : titleIndex.error ? (
+              <p className="community-inline-error" role="alert">
+                内容标题暂时无法加载。
+                <button type="button" onClick={() => setTitleIndexAttempt((attempt) => attempt + 1)}>
+                  重试
+                </button>
+              </p>
+            ) : tab === "comments" ? (
+              <MyMessages contentLookup={contentLookup} onClose={onClose} />
+            ) : tab === "received" ? (
+              <ReceivedComments contentLookup={contentLookup} onClose={onClose} />
+            ) : (
+              <MyReplies contentLookup={contentLookup} onClose={onClose} />
+            )}
+          </div>
+          <footer className="account-center-actions">
+            <button type="button" onClick={signOut} disabled={busy}>
+              <SignOut size={17} />
+              退出登录
+            </button>
+          </footer>
+        </>
+      )}
+    </>
+  );
+  return (
+    <div className={`account-center${crop ? " is-cropping" : ""}`}>
+      <header className="account-profile-header">
+        <div className="account-avatar-control">
+          <Avatar user={viewer} size="large" />
+          <button type="button" onClick={() => uploadRef.current?.click()} aria-label="更换头像" disabled={busy}>
+            <Camera size={17} />
+          </button>
+          <input ref={uploadRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseAvatar} hidden />
+        </div>
+        <div>
+          <small>{viewer.role === "admin" ? "FONSCAPE ADMIN" : "FONSCAPE MEMBER"}</small>
+          <h2>{viewer.nickname}</h2>
+          <p>@{viewer.username}</p>
+        </div>
+      </header>
+      {crop ? <div className="account-crop-scroll">{centerBody}</div> : centerBody}
     </div>
-    <footer className="account-center-actions"><button type="button" onClick={signOut} disabled={busy}><SignOut size={17} />退出登录</button></footer></>}
-  </>;
-  return <div className={`account-center${crop ? " is-cropping" : ""}`}>
-    <header className="account-profile-header"><div className="account-avatar-control"><Avatar user={viewer} size="large" /><button type="button" onClick={() => uploadRef.current?.click()} aria-label="更换头像" disabled={busy}><Camera size={17} /></button><input ref={uploadRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseAvatar} hidden /></div><div><small>{viewer.role === "admin" ? "FONSCAPE ADMIN" : "FONSCAPE MEMBER"}</small><h2>{viewer.nickname}</h2><p>@{viewer.username}</p></div></header>
-    {crop ? <div className="account-crop-scroll">{centerBody}</div> : centerBody}
-  </div>;
+  );
 }

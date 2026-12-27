@@ -275,29 +275,124 @@ export function Header({ route, theme, menuOpen, onMenu, onTheme, onSearch, onSe
   };
   const collapseHeader = () => morphHeader(true);
   const restoreHeader = () => morphHeader(false);
-  return <header className={`site-header${hasArticleOutline ? " has-article-outline" : ""}${collapsed ? " is-collapsed" : ""}`}>
-    <div ref={headerCenterRef} className={`header-center material-panel${detailReadingTarget ? " has-article-reading-progress" : ""}${morphing ? ` is-morphing is-${morphing}` : ""}`}>
-      <nav ref={navRef} className={menuOpen ? "main-nav is-open" : "main-nav"} aria-label="主导航">
-        <span className={indicator.ready ? "nav-active-indicator is-ready" : "nav-active-indicator"} style={{ "--indicator-x": `${indicator.x}px` } as CSSProperties} aria-hidden="true" />
-        {navItems.map(([path, label]) => {
-          const active = path === "/" ? route === "/" : route === path || route.startsWith(`${path}/`) || (path === "/posts" && route.startsWith("/post/")) || (path === "/poems" && route.startsWith("/poem/"));
-          if (path === "/music") return <div className="main-nav-music" key={path}>
-            <a className={active ? "active" : ""} href={routeHref(path)}>{label}</a>
-            <MusicMiniPlayer />
-          </div>;
-          return <a key={path} className={active ? "active" : ""} href={routeHref(path)}>{label}</a>;
-        })}
-      </nav>
-      <div className="header-actions">
-        <button className="icon-button" onClick={onSearch} onPointerEnter={onSearchIntent} onFocus={onSearchIntent} aria-label="打开搜索"><MagnifyingGlass size={21} /></button>
-        {siteConfig.showCommunity && <button className={`icon-button account-nav-button${viewer ? " is-signed-in" : " is-signed-out"}`} onClick={onAccount} onPointerEnter={onAccountIntent} onFocus={onAccountIntent} aria-label={viewer ? `打开 ${viewer.nickname} 的个人中心${viewer.unreadReplies || viewer.unreadAdminComments ? `，有 ${Number(viewer.unreadReplies || 0) + Number(viewer.unreadAdminComments || 0)} 条未读消息` : ""}` : "登录或注册"}>{viewer ? <UserCircleCheck size={22} weight="duotone" /> : <UserCircle size={22} />}{Number(viewer?.unreadReplies || 0) + Number(viewer?.unreadAdminComments || 0) > 0 && <span className="account-notification-dot" aria-hidden="true" />}</button>}
-        <button className="icon-button theme-button" onClick={onTheme} aria-label="切换主题">{theme === "light" ? <Moon size={21} /> : <Sun size={21} />}</button>
-        <button className="icon-button menu-button" onClick={onMenu} aria-label={menuOpen ? "关闭菜单" : "打开菜单"}>{menuOpen ? <X size={21} /> : <List size={21} />}</button>
-        <button className={`icon-button article-outline-nav-button${hasArticleOutline ? " is-available" : ""}`} onClick={hasArticleOutline ? onArticleOutline : undefined} aria-label={hasArticleOutline ? (articleOutlineOpen ? "关闭文章导览" : "打开文章导览") : undefined} aria-expanded={hasArticleOutline ? articleOutlineOpen : undefined} aria-hidden={!hasArticleOutline} tabIndex={hasArticleOutline ? 0 : -1}><span className="icon-swap" key={articleOutlineOpen ? "close" : "outline"}>{articleOutlineOpen ? <X size={21} /> : <ListNumbers size={21} />}</span></button>
-        <button className="icon-button settings-button" onClick={onSettings} onPointerEnter={onSettingsIntent} onFocus={onSettingsIntent} aria-label="打开显示设置"><GearSix size={21} /></button>
-        <button className="icon-button nav-collapse-button" onClick={collapseHeader} aria-label="收纳导航栏" aria-hidden={collapsed || Boolean(morphing)} tabIndex={!collapsed && !morphing ? 0 : -1} disabled={collapsed || Boolean(morphing)} hidden={collapsed && !morphing}><CaretUp size={21} weight="bold" /></button>
+  return (
+    <header
+      className={`site-header${hasArticleOutline ? " has-article-outline" : ""}${collapsed ? " is-collapsed" : ""}`}
+    >
+      <div
+        ref={headerCenterRef}
+        className={`header-center material-panel${detailReadingTarget ? " has-article-reading-progress" : ""}${morphing ? ` is-morphing is-${morphing}` : ""}`}
+      >
+        <nav ref={navRef} className={menuOpen ? "main-nav is-open" : "main-nav"} aria-label="主导航">
+          <span
+            className={indicator.ready ? "nav-active-indicator is-ready" : "nav-active-indicator"}
+            style={{ "--indicator-x": `${indicator.x}px` } as CSSProperties}
+            aria-hidden="true"
+          />
+          {navItems.map(([path, label]) => {
+            const active =
+              path === "/"
+                ? route === "/"
+                : route === path ||
+                  route.startsWith(`${path}/`) ||
+                  (path === "/posts" && route.startsWith("/post/")) ||
+                  (path === "/poems" && route.startsWith("/poem/"));
+            if (path === "/music")
+              return (
+                <div className="main-nav-music" key={path}>
+                  <a className={active ? "active" : ""} href={routeHref(path)}>
+                    {label}
+                  </a>
+                  <MusicMiniPlayer />
+                </div>
+              );
+            return (
+              <a key={path} className={active ? "active" : ""} href={routeHref(path)}>
+                {label}
+              </a>
+            );
+          })}
+        </nav>
+        <div className="header-actions">
+          <button
+            className="icon-button"
+            onClick={onSearch}
+            onPointerEnter={onSearchIntent}
+            onFocus={onSearchIntent}
+            aria-label="打开搜索"
+          >
+            <MagnifyingGlass size={21} />
+          </button>
+          {siteConfig.showCommunity && (
+            <button
+              className={`icon-button account-nav-button${viewer ? " is-signed-in" : " is-signed-out"}`}
+              onClick={onAccount}
+              onPointerEnter={onAccountIntent}
+              onFocus={onAccountIntent}
+              aria-label={
+                viewer
+                  ? `打开 ${viewer.nickname} 的个人中心${viewer.unreadReplies || viewer.unreadAdminComments ? `，有 ${Number(viewer.unreadReplies || 0) + Number(viewer.unreadAdminComments || 0)} 条未读消息` : ""}`
+                  : "登录或注册"
+              }
+            >
+              {viewer ? <UserCircleCheck size={22} weight="duotone" /> : <UserCircle size={22} />}
+              {Number(viewer?.unreadReplies || 0) + Number(viewer?.unreadAdminComments || 0) > 0 && (
+                <span className="account-notification-dot" aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <button className="icon-button theme-button" onClick={onTheme} aria-label="切换主题">
+            {theme === "light" ? <Moon size={21} /> : <Sun size={21} />}
+          </button>
+          <button className="icon-button menu-button" onClick={onMenu} aria-label={menuOpen ? "关闭菜单" : "打开菜单"}>
+            {menuOpen ? <X size={21} /> : <List size={21} />}
+          </button>
+          <button
+            className={`icon-button article-outline-nav-button${hasArticleOutline ? " is-available" : ""}`}
+            onClick={hasArticleOutline ? onArticleOutline : undefined}
+            aria-label={hasArticleOutline ? (articleOutlineOpen ? "关闭文章导览" : "打开文章导览") : undefined}
+            aria-expanded={hasArticleOutline ? articleOutlineOpen : undefined}
+            aria-hidden={!hasArticleOutline}
+            tabIndex={hasArticleOutline ? 0 : -1}
+          >
+            <span className="icon-swap" key={articleOutlineOpen ? "close" : "outline"}>
+              {articleOutlineOpen ? <X size={21} /> : <ListNumbers size={21} />}
+            </span>
+          </button>
+          <button
+            className="icon-button settings-button"
+            onClick={onSettings}
+            onPointerEnter={onSettingsIntent}
+            onFocus={onSettingsIntent}
+            aria-label="打开显示设置"
+          >
+            <GearSix size={21} />
+          </button>
+          <button
+            className="icon-button nav-collapse-button"
+            onClick={collapseHeader}
+            aria-label="收纳导航栏"
+            aria-hidden={collapsed || Boolean(morphing)}
+            tabIndex={!collapsed && !morphing ? 0 : -1}
+            disabled={collapsed || Boolean(morphing)}
+            hidden={collapsed && !morphing}
+          >
+            <CaretUp size={21} weight="bold" />
+          </button>
+        </div>
+        <button
+          className="nav-morph-restore-button"
+          type="button"
+          onClick={restoreHeader}
+          aria-label="展开导航栏"
+          aria-hidden={!collapsed || Boolean(morphing)}
+          tabIndex={collapsed && !morphing ? 0 : -1}
+          disabled={!collapsed || Boolean(morphing)}
+          hidden={!collapsed && morphing !== "restoring"}
+        >
+          <CaretDown size={18} weight="bold" />
+        </button>
       </div>
-      <button className="nav-morph-restore-button" type="button" onClick={restoreHeader} aria-label="展开导航栏" aria-hidden={!collapsed || Boolean(morphing)} tabIndex={collapsed && !morphing ? 0 : -1} disabled={!collapsed || Boolean(morphing)} hidden={!collapsed && morphing !== "restoring"}><CaretDown size={18} weight="bold" /></button>
-    </div>
-  </header>;
+    </header>
+  );
 }

@@ -111,5 +111,53 @@ export function AvatarCropper({ crop, onChange, onCancel, onApply, busy }: { cro
     return () => { window.removeEventListener("pointerup", endCropDrag, true); window.removeEventListener("pointercancel", endCropDrag, true); window.removeEventListener("blur", endCropDrag); };
   }, []);
 
-  return <section className="avatar-crop-panel" aria-label="裁剪和旋转头像"><header><strong>裁剪和旋转</strong><p>拖动方框调整位置，拖动任意角改变裁剪范围。</p></header><div className="avatar-crop-layout"><div className="avatar-crop-stage" style={{ aspectRatio: crop.stageAspect }} onPointerMove={moveCrop} onPointerUp={endCropDrag} onPointerCancel={endCropDrag}><canvas ref={cropCanvas} aria-label="待裁切头像预览" /><div className="avatar-crop-selection" style={{ left: `${crop.cropX * 100}%`, top: `${crop.cropY * crop.stageAspect * 100}%`, width: `${crop.cropSize * 100}%`, aspectRatio: "1 / 1" }} role="group" aria-label="头像裁剪区域" onPointerDown={startCropDrag} onLostPointerCapture={endCropDrag}><i data-corner="nw" /><i data-corner="ne" /><i data-corner="sw" /><i data-corner="se" /></div></div><button className="avatar-rotate-button" type="button" onClick={rotateCrop}><ArrowClockwise size={20} />旋转</button></div><footer><button type="button" onClick={onCancel} disabled={busy}>取消</button><button type="button" className="community-primary-button" onClick={onApply} disabled={busy}>{busy ? "处理中…" : "使用这个范围"}</button></footer></section>;
+  return (
+    <section className="avatar-crop-panel" aria-label="裁剪和旋转头像">
+      <header>
+        <strong>裁剪和旋转</strong>
+        <p>拖动方框调整位置，拖动任意角改变裁剪范围。</p>
+      </header>
+      <div className="avatar-crop-layout">
+        <div
+          className="avatar-crop-stage"
+          style={{ aspectRatio: crop.stageAspect }}
+          onPointerMove={moveCrop}
+          onPointerUp={endCropDrag}
+          onPointerCancel={endCropDrag}
+        >
+          <canvas ref={cropCanvas} aria-label="待裁切头像预览" />
+          <div
+            className="avatar-crop-selection"
+            style={{
+              left: `${crop.cropX * 100}%`,
+              top: `${crop.cropY * crop.stageAspect * 100}%`,
+              width: `${crop.cropSize * 100}%`,
+              aspectRatio: "1 / 1",
+            }}
+            role="group"
+            aria-label="头像裁剪区域"
+            onPointerDown={startCropDrag}
+            onLostPointerCapture={endCropDrag}
+          >
+            <i data-corner="nw" />
+            <i data-corner="ne" />
+            <i data-corner="sw" />
+            <i data-corner="se" />
+          </div>
+        </div>
+        <button className="avatar-rotate-button" type="button" onClick={rotateCrop}>
+          <ArrowClockwise size={20} />
+          旋转
+        </button>
+      </div>
+      <footer>
+        <button type="button" onClick={onCancel} disabled={busy}>
+          取消
+        </button>
+        <button type="button" className="community-primary-button" onClick={onApply} disabled={busy}>
+          {busy ? "处理中…" : "使用这个范围"}
+        </button>
+      </footer>
+    </section>
+  );
 }
