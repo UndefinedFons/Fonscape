@@ -1,4 +1,4 @@
-import type { ContentLookup } from "../types.ts";
+import type { AccountCommentFeed, ContentLookup } from "../types.ts";
 import type { NotificationCursor } from "../../functions/public-api.ts";
 import type { AuthenticatedCommunityContext } from "./CommunityProvider.tsx";
 interface AccountFeedProps { contentLookup: ContentLookup; onClose: () => void; }
@@ -19,7 +19,96 @@ import {
   loadReceivedComments,
 } from "./accountData.ts";
 import { formatCommunityTime } from "./api.ts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+interface PagedFeedState<Item> {
+  loading: boolean;
+  loadingMore: boolean;
+  error: string;
+  loadMoreError: string;
+  items: Item[];
+  hasMore: boolean;
+  nextCursor: NotificationCursor | null;
+}
+
+function feedStateFromCache<Item>(cached: AccountCommentFeed<Item> | undefined): PagedFeedState<Item> {
+  const hasMore = Boolean(cached?.hasMore && cached?.nextCursor);
+  return {
+    loading: !cached,
+    loadingMore: false,
+    error: "",
+    loadMoreError: "",
+    items: cached?.items || [],
+    hasMore,
+    nextCursor: hasMore ? cached?.nextCursor ?? null : null,
+  };
+}
+
+function feedStateFromResult<Item>(feed: AccountCommentFeed<Item>): PagedFeedState<Item> {
+  const hasMore = Boolean(feed.hasMore && feed.nextCursor);
+  return {
+    loading: false,
+    loadingMore: false,
+    error: "",
+    loadMoreError: "",
+    items: feed.items,
+    hasMore,
+    nextCursor: hasMore ? feed.nextCursor ?? null : null,
+  };
+}
+
+function usePagedAccountFeed<Item>(
+  viewerId: string,
+  readCache: (viewerId: string) => AccountCommentFeed<Item> | undefined,
+  loadFirstPage: (viewerId: string, refresh: boolean) => Promise<AccountCommentFeed<Item>>,
+  loadNextPage: (viewerId: string, cursor: NotificationCursor) => Promise<AccountCommentFeed<Item>>,
+) {
+  const [state, setState] = useState<PagedFeedState<Item>>(() => feedStateFromCache(readCache(viewerId)));
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const load = useCallback((refresh: boolean) => {
+    const seq = ++requestSeqRef.current;
+    loadFirstPage(viewerId, refresh)
+      .then((feed) => {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        setState(feedStateFromResult(feed));
+      })
+      .catch((error) => {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        setState((current) => current.items.length
+          ? { ...current, loading: false, loadingMore: false, error: "" }
+          : { loading: false, loadingMore: false, error: (error as Error).message, loadMoreError: "", items: [], hasMore: false, nextCursor: null });
+      });
+  }, [loadFirstPage, viewerId]);
+  useEffect(() => {
+    mountedRef.current = true;
+    load(true);
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, [load]);
+  const retry = () => {
+    setState((current) => ({ ...current, loading: true, error: "" }));
+    load(true);
+  };
+  const loadMore = () => {
+    if (state.loadingMore || !state.nextCursor) return;
+    const cursor = state.nextCursor;
+    const seq = ++requestSeqRef.current;
+    setState((current) => ({ ...current, loadingMore: true, loadMoreError: "" }));
+    loadNextPage(viewerId, cursor)
+      .then((feed) => {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        setState(feedStateFromResult(feed));
+      })
+      .catch((error) => {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        setState((current) => ({ ...current, loadingMore: false, loadMoreError: (error as Error).message }));
+      });
+  };
+  return { state, retry, loadMore };
+}
 
 export function MyMessages({ contentLookup, onClose }: AccountFeedProps) {
   const { viewer } = useCommunity() as AuthenticatedCommunityContext;
@@ -88,77 +177,18 @@ export function MyMessages({ contentLookup, onClose }: AccountFeedProps) {
 
 export function MyReplies({ contentLookup, onClose }: AccountFeedProps) {
   const { viewer, markReplyRead } = useCommunity() as AuthenticatedCommunityContext;
-  const cached = cachedMyReplies(viewer.id);
-  const [state, setState] = useState<{
-    loading: boolean;
-    loadingMore: boolean;
-    error: string;
-    loadMoreError: string;
-    replies: NonNullable<typeof cached>["items"];
-    hasMore: boolean;
-    nextCursor: NotificationCursor | null;
-  }>({
-    loading: !cached,
-    loadingMore: false,
-    error: "",
-    loadMoreError: "",
-    replies: cached?.items || [],
-    hasMore: Boolean(cached?.hasMore && cached?.nextCursor),
-    nextCursor: cached?.nextCursor ?? null,
-  });
-  const load = useCallback((refresh: boolean) => {
-    let alive = true;
-    loadMyReplies(viewer.id, refresh)
-      .then((feed) => {
-        if (!alive) return;
-        setState({
-          loading: false,
-          loadingMore: false,
-          error: "",
-          loadMoreError: "",
-          replies: feed.items,
-          hasMore: Boolean(feed.hasMore && feed.nextCursor),
-          nextCursor: feed.nextCursor ?? null,
-        });
-      })
-      .catch((error) => {
-        if (!alive) return;
-        setState((current) => current.replies.length
-          ? { ...current, loading: false, error: "" }
-          : { loading: false, loadingMore: false, error: (error as Error).message, loadMoreError: "", replies: [], hasMore: false, nextCursor: null });
-      });
-    return () => { alive = false; };
-  }, [viewer.id]);
-  useEffect(() => load(true), [load]);
-  const retry = () => {
-    setState((current) => ({ ...current, loading: true, error: "" }));
-    load(true);
-  };
-  const loadMore = () => {
-    if (state.loadingMore || !state.nextCursor) return;
-    setState((current) => ({ ...current, loadingMore: true, loadMoreError: "" }));
-    loadMoreMyReplies(viewer.id, state.nextCursor)
-      .then((feed) => {
-        setState({
-          loading: false,
-          loadingMore: false,
-          error: "",
-          loadMoreError: "",
-          replies: feed.items,
-          hasMore: Boolean(feed.hasMore && feed.nextCursor),
-          nextCursor: feed.nextCursor ?? null,
-        });
-      })
-      .catch((error) => {
-        setState((current) => ({ ...current, loadingMore: false, loadMoreError: (error as Error).message }));
-      });
-  };
+  const { state, retry, loadMore } = usePagedAccountFeed(
+    viewer.id,
+    cachedMyReplies,
+    loadMyReplies,
+    loadMoreMyReplies,
+  );
   if (state.loading) return <div className="community-skeleton" aria-label="正在读取收到的回复"><i /><i /><i /></div>;
   if (state.error) return <p className="community-inline-error" role="alert">{state.error}<button type="button" onClick={retry}>重试</button></p>;
-  if (!state.replies.length) return <div className="account-empty"><BellRinging size={30} weight="duotone" /><p>还没有收到回复。</p></div>;
+  if (!state.items.length) return <div className="account-empty"><BellRinging size={30} weight="duotone" /><p>还没有收到回复。</p></div>;
   return (
     <div className="account-reply-list">
-      {state.replies.map((reply) => {
+      {state.items.map((reply) => {
         const meta = contentMeta(reply, contentLookup);
         return (
           <a
@@ -195,77 +225,18 @@ export function MyReplies({ contentLookup, onClose }: AccountFeedProps) {
 
 export function ReceivedComments({ contentLookup, onClose }: AccountFeedProps) {
   const { viewer, markAdminCommentRead } = useCommunity() as AuthenticatedCommunityContext;
-  const cached = cachedReceivedComments(viewer.id);
-  const [state, setState] = useState<{
-    loading: boolean;
-    loadingMore: boolean;
-    error: string;
-    loadMoreError: string;
-    comments: NonNullable<typeof cached>["items"];
-    hasMore: boolean;
-    nextCursor: NotificationCursor | null;
-  }>({
-    loading: !cached,
-    loadingMore: false,
-    error: "",
-    loadMoreError: "",
-    comments: cached?.items || [],
-    hasMore: Boolean(cached?.hasMore && cached?.nextCursor),
-    nextCursor: cached?.nextCursor ?? null,
-  });
-  const load = useCallback((refresh: boolean) => {
-    let alive = true;
-    loadReceivedComments(viewer.id, refresh)
-      .then((feed) => {
-        if (!alive) return;
-        setState({
-          loading: false,
-          loadingMore: false,
-          error: "",
-          loadMoreError: "",
-          comments: feed.items,
-          hasMore: Boolean(feed.hasMore && feed.nextCursor),
-          nextCursor: feed.nextCursor ?? null,
-        });
-      })
-      .catch((error) => {
-        if (!alive) return;
-        setState((current) => current.comments.length
-          ? { ...current, loading: false, error: "" }
-          : { loading: false, loadingMore: false, error: (error as Error).message, loadMoreError: "", comments: [], hasMore: false, nextCursor: null });
-      });
-    return () => { alive = false; };
-  }, [viewer.id]);
-  useEffect(() => load(true), [load]);
-  const retry = () => {
-    setState((current) => ({ ...current, loading: true, error: "" }));
-    load(true);
-  };
-  const loadMore = () => {
-    if (state.loadingMore || !state.nextCursor) return;
-    setState((current) => ({ ...current, loadingMore: true, loadMoreError: "" }));
-    loadMoreReceivedComments(viewer.id, state.nextCursor)
-      .then((feed) => {
-        setState({
-          loading: false,
-          loadingMore: false,
-          error: "",
-          loadMoreError: "",
-          comments: feed.items,
-          hasMore: Boolean(feed.hasMore && feed.nextCursor),
-          nextCursor: feed.nextCursor ?? null,
-        });
-      })
-      .catch((error) => {
-        setState((current) => ({ ...current, loadingMore: false, loadMoreError: (error as Error).message }));
-      });
-  };
+  const { state, retry, loadMore } = usePagedAccountFeed(
+    viewer.id,
+    cachedReceivedComments,
+    loadReceivedComments,
+    loadMoreReceivedComments,
+  );
   if (state.loading) return <div className="community-skeleton" aria-label="正在读取收到的评论"><i /><i /><i /></div>;
   if (state.error) return <p className="community-inline-error" role="alert">{state.error}<button type="button" onClick={retry}>重试</button></p>;
-  if (!state.comments.length) return <div className="account-empty"><ChatCircleDots size={30} weight="duotone" /><p>还没有收到评论。</p></div>;
+  if (!state.items.length) return <div className="account-empty"><ChatCircleDots size={30} weight="duotone" /><p>还没有收到评论。</p></div>;
   return (
     <div className="account-reply-list account-received-list">
-      {state.comments.map((comment) => {
+      {state.items.map((comment) => {
         const meta = contentMeta(comment, contentLookup);
         return (
           <a
