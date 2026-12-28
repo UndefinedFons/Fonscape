@@ -6,24 +6,143 @@ import { go, parseRoutePath, replaceRoute } from "../routeState.ts";
 import { routeHref } from "../routes.ts";
 import { getMusicSectionLabel } from "../musicSections.ts";
 
+interface PagedFeedEntry<Item> {
+  cache?: AccountCommentFeed<Item>;
+  refreshRequest?: Promise<AccountCommentFeed<Item>>;
+  moreRequest?: Promise<AccountCommentFeed<Item>>;
+  moreCursor?: NotificationCursor;
+  version: number;
+}
+
 const commentsCache = new Map<string, AccountComment[]>();
 const commentsRequests = new Map<string, Promise<AccountComment[]>>();
-const repliesCache = new Map<string, AccountCommentFeed<AccountReply>>();
-const repliesRequests = new Map<string, Promise<AccountCommentFeed<AccountReply>>>();
-const repliesMoreRequests = new Map<string, Promise<AccountCommentFeed<AccountReply>>>();
-const receivedCommentsCache = new Map<string, AccountCommentFeed>();
-const receivedCommentsRequests = new Map<string, Promise<AccountCommentFeed>>();
-const receivedCommentsMoreRequests = new Map<string, Promise<AccountCommentFeed>>();
+
+function sameCursor(a: NotificationCursor | null | undefined, b: NotificationCursor | null | undefined): boolean {
+  return Boolean(a && b && a.createdAt === b.createdAt && a.id === b.id);
+}
+
+function normalizeFeed<Item>(
+  items: Item[],
+  hasMoreRaw: boolean | undefined,
+  nextCursorRaw: NotificationCursor | null | undefined,
+): AccountCommentFeed<Item> {
+  const hasMore = Boolean(hasMoreRaw && nextCursorRaw);
+  return {
+    items,
+    hasMore,
+    nextCursor: hasMore ? nextCursorRaw ?? null : null,
+  };
+}
+
+function createPagedFeedStore<Item extends { id: string }>(
+  fetchPage: (cursor?: NotificationCursor) => Promise<{
+    items: Item[];
+    hasMore?: boolean;
+    nextCursor?: NotificationCursor | null;
+  }>,
+) {
+  const entries = new Map<string, PagedFeedEntry<Item>>();
+
+  const load = (viewerId: string, refresh = false): Promise<AccountCommentFeed<Item>> => {
+    const existing = entries.get(viewerId);
+    if (existing?.refreshRequest) return existing.refreshRequest;
+    if (!refresh && existing?.cache) return Promise.resolve(existing.cache);
+    const entry: PagedFeedEntry<Item> = existing || { version: 0 };
+    entries.set(viewerId, entry);
+    const version = ++entry.version;
+    entry.moreRequest = undefined;
+    entry.moreCursor = undefined;
+    const request = fetchPage().then((result) => {
+      const feed = normalizeFeed(result.items, result.hasMore, result.nextCursor);
+      const current = entries.get(viewerId);
+      if (current === entry && entry.version === version) {
+        entry.cache = feed;
+        entry.refreshRequest = undefined;
+        return feed;
+      }
+      if (current === entry && entry.refreshRequest === request) entry.refreshRequest = undefined;
+      return current?.cache ?? feed;
+    }).catch((error) => {
+      if (entries.get(viewerId) === entry && entry.refreshRequest === request) entry.refreshRequest = undefined;
+      throw error;
+    });
+    entry.refreshRequest = request;
+    return request;
+  };
+
+  const loadMore = (viewerId: string, cursor: NotificationCursor): Promise<AccountCommentFeed<Item>> => {
+    const entry = entries.get(viewerId);
+    if (!entry?.cache) return load(viewerId, true);
+    if (entry.moreRequest && sameCursor(entry.moreCursor, cursor)) return entry.moreRequest;
+    if (!entry.cache.hasMore || !sameCursor(entry.cache.nextCursor, cursor)) return Promise.resolve(entry.cache);
+    const version = ++entry.version;
+    entry.refreshRequest = undefined;
+    entry.moreCursor = cursor;
+    const baseline = entry.cache;
+    const request = fetchPage(cursor).then((result) => {
+      const current = entries.get(viewerId);
+      if (current === entry && entry.version === version) {
+        const feed = normalizeFeed(
+          mergeFeedItems((entry.cache ?? baseline).items, result.items),
+          result.hasMore,
+          result.nextCursor,
+        );
+        entry.cache = feed;
+        entry.moreRequest = undefined;
+        entry.moreCursor = undefined;
+        return feed;
+      }
+      if (current === entry && entry.moreRequest === request) {
+        entry.moreRequest = undefined;
+        entry.moreCursor = undefined;
+      }
+      return current?.cache ?? baseline;
+    }).catch((error) => {
+      if (entries.get(viewerId) === entry && entry.moreRequest === request) {
+        entry.moreRequest = undefined;
+        entry.moreCursor = undefined;
+      }
+      throw error;
+    });
+    entry.moreRequest = request;
+    return request;
+  };
+
+  return {
+    get: (viewerId: string) => entries.get(viewerId)?.cache,
+    load,
+    loadMore,
+    clear: () => entries.clear(),
+  };
+}
+
+const repliesStore = createPagedFeedStore<AccountReply>(async (cursor) => {
+  const result = cursor
+    ? await api(`/me/replies${cursorQuery(cursor)}` as `/me/replies?${string}`)
+    : await api("/me/replies");
+  return {
+    items: result.replies || [],
+    hasMore: result.hasMore,
+    nextCursor: result.nextCursor,
+  };
+});
+
+const receivedCommentsStore = createPagedFeedStore<AccountComment>(async (cursor) => {
+  const result = cursor
+    ? await api(`/me/admin-comments${cursorQuery(cursor)}` as `/me/admin-comments?${string}`)
+    : await api("/me/admin-comments");
+  return {
+    items: result.comments || [],
+    hasMore: result.hasMore,
+    nextCursor: result.nextCursor,
+  };
+});
 
 export function invalidateAccountData(): void {
   commentsCache.clear();
   commentsRequests.clear();
-  repliesCache.clear();
-  repliesRequests.clear();
-  repliesMoreRequests.clear();
-  receivedCommentsCache.clear();
-  receivedCommentsRequests.clear();
-  receivedCommentsMoreRequests.clear();
+  repliesStore.clear();
+  receivedCommentsStore.clear();
 }
 
 function mergeFeedItems<T extends { id: string }>(existing: readonly T[], incoming: readonly T[]): T[] {
@@ -44,11 +163,11 @@ export function cachedMyComments(viewerId: string) {
 }
 
 export function cachedMyReplies(viewerId: string) {
-  return repliesCache.get(viewerId);
+  return repliesStore.get(viewerId);
 }
 
 export function cachedReceivedComments(viewerId: string) {
-  return receivedCommentsCache.get(viewerId);
+  return receivedCommentsStore.get(viewerId);
 }
 
 export function contentMeta(item: Pick<AccountComment, "contentType" | "contentSlug" | "contentTitle">, contentLookup: ContentLookup) {
@@ -69,49 +188,11 @@ export function contentMeta(item: Pick<AccountComment, "contentType" | "contentS
 }
 
 export function loadMyReplies(viewerId: string, refresh = false): Promise<AccountCommentFeed<AccountReply>> {
-  if (repliesRequests.has(viewerId)) return repliesRequests.get(viewerId)!;
-  if (!refresh && repliesCache.has(viewerId)) return Promise.resolve(repliesCache.get(viewerId)!);
-  const request = api("/me/replies").then((result) => {
-    const feed: AccountCommentFeed<AccountReply> = {
-      items: result.replies || [],
-      hasMore: Boolean(result.hasMore && result.nextCursor),
-      nextCursor: result.nextCursor ?? null,
-    };
-    if (repliesRequests.get(viewerId) === request) {
-      repliesCache.set(viewerId, feed);
-      repliesRequests.delete(viewerId);
-    }
-    return feed;
-  }).catch((error) => {
-    if (repliesRequests.get(viewerId) === request) repliesRequests.delete(viewerId);
-    throw error;
-  });
-  repliesRequests.set(viewerId, request);
-  return request;
+  return repliesStore.load(viewerId, refresh);
 }
 
 export function loadMoreMyReplies(viewerId: string, cursor: NotificationCursor): Promise<AccountCommentFeed<AccountReply>> {
-  if (repliesMoreRequests.has(viewerId)) return repliesMoreRequests.get(viewerId)!;
-  const baseline = repliesCache.get(viewerId);
-  const request = api(`/me/replies${cursorQuery(cursor)}` as `/me/replies?${string}`).then((result) => {
-    const current = repliesCache.get(viewerId);
-    const items = mergeFeedItems(current?.items || baseline?.items || [], result.replies || []);
-    const feed: AccountCommentFeed<AccountReply> = {
-      items,
-      hasMore: Boolean(result.hasMore && result.nextCursor),
-      nextCursor: result.nextCursor ?? null,
-    };
-    if (repliesMoreRequests.get(viewerId) === request) {
-      repliesCache.set(viewerId, feed);
-      repliesMoreRequests.delete(viewerId);
-    }
-    return feed;
-  }).catch((error) => {
-    if (repliesMoreRequests.get(viewerId) === request) repliesMoreRequests.delete(viewerId);
-    throw error;
-  });
-  repliesMoreRequests.set(viewerId, request);
-  return request;
+  return repliesStore.loadMore(viewerId, cursor);
 }
 
 export function loadMyComments(viewerId: string, refresh = false): Promise<AccountComment[]> {
@@ -132,49 +213,11 @@ export function loadMyComments(viewerId: string, refresh = false): Promise<Accou
 }
 
 export function loadReceivedComments(viewerId: string, refresh = false): Promise<AccountCommentFeed> {
-  if (receivedCommentsRequests.has(viewerId)) return receivedCommentsRequests.get(viewerId)!;
-  if (!refresh && receivedCommentsCache.has(viewerId)) return Promise.resolve(receivedCommentsCache.get(viewerId)!);
-  const request = api("/me/admin-comments").then((result) => {
-    const feed: AccountCommentFeed = {
-      items: result.comments || [],
-      hasMore: Boolean(result.hasMore && result.nextCursor),
-      nextCursor: result.nextCursor ?? null,
-    };
-    if (receivedCommentsRequests.get(viewerId) === request) {
-      receivedCommentsCache.set(viewerId, feed);
-      receivedCommentsRequests.delete(viewerId);
-    }
-    return feed;
-  }).catch((error) => {
-    if (receivedCommentsRequests.get(viewerId) === request) receivedCommentsRequests.delete(viewerId);
-    throw error;
-  });
-  receivedCommentsRequests.set(viewerId, request);
-  return request;
+  return receivedCommentsStore.load(viewerId, refresh);
 }
 
 export function loadMoreReceivedComments(viewerId: string, cursor: NotificationCursor): Promise<AccountCommentFeed> {
-  if (receivedCommentsMoreRequests.has(viewerId)) return receivedCommentsMoreRequests.get(viewerId)!;
-  const baseline = receivedCommentsCache.get(viewerId);
-  const request = api(`/me/admin-comments${cursorQuery(cursor)}` as `/me/admin-comments?${string}`).then((result) => {
-    const current = receivedCommentsCache.get(viewerId);
-    const items = mergeFeedItems(current?.items || baseline?.items || [], result.comments || []);
-    const feed: AccountCommentFeed = {
-      items,
-      hasMore: Boolean(result.hasMore && result.nextCursor),
-      nextCursor: result.nextCursor ?? null,
-    };
-    if (receivedCommentsMoreRequests.get(viewerId) === request) {
-      receivedCommentsCache.set(viewerId, feed);
-      receivedCommentsMoreRequests.delete(viewerId);
-    }
-    return feed;
-  }).catch((error) => {
-    if (receivedCommentsMoreRequests.get(viewerId) === request) receivedCommentsMoreRequests.delete(viewerId);
-    throw error;
-  });
-  receivedCommentsMoreRequests.set(viewerId, request);
-  return request;
+  return receivedCommentsStore.loadMore(viewerId, cursor);
 }
 
 export function commentLinkProps(item: Pick<AccountComment, "id" | "contentType" | "contentSlug" | "unread">, closeAccount: () => void, markRead?: (id: string) => Promise<void>) {
