@@ -58,20 +58,42 @@ function configuredTarget(url: URL): MetingTarget {
   return { source: targetSource, id };
 }
 
-export async function resolveMetingSong(target: MetingTarget, MetingClient: typeof Meting = Meting): Promise<ResolvedMetingSong> {
+const boundedFetch: typeof fetch = async (input, init) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LIBRARY_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+function safeCoverUrl(value: unknown): string {
+  if (typeof value !== "string" || value.length > 2048) return "";
+  try {
+    const cover = new URL(value);
+    if (cover.protocol !== "https:" && cover.protocol !== "http:") return "";
+    if (cover.protocol === "http:") cover.protocol = "https:";
+    return cover.href;
+  } catch {
+    return "";
+  }
+}
+
+export async function resolveMetingSong(target: MetingTarget, MetingClient: typeof Meting = BoundedMeting): Promise<ResolvedMetingSong> {
   const client = new MetingClient(target.source).format(true);
-  const songs = parseMetingJson(await client.song(target.id));
+  const songs = parseMetingJson(await providerCall(() => client.song(target.id)));
   const song = Array.isArray(songs) ? songs[0] as MetingSong | undefined : null;
   if (!song?.url_id || !song?.name) {
     throw new ApiError(404, "没有找到这首歌。", "music_not_found");
   }
-  const picture = parseMetingJson(await client.pic(song.pic_id as string, 300)) as { url?: unknown } | null;
+  const picture = parseMetingJson(await providerCall(() => client.pic(song.pic_id as string, 300))) as { url?: unknown } | null;
   return {
     source: target.source,
     id: String(song.url_id),
     title: String(song.name),
     artist: Array.isArray(song.artist) ? song.artist.map(String).filter(Boolean).join(" / ") : String(song.artist || ""),
-    cover: typeof picture?.url === "string" ? picture.url : "",
+    cover: safeCoverUrl(picture?.url),
     src: `/api/music/audio?source=${encodeURIComponent(target.source)}&id=${encodeURIComponent(String(song.url_id))}`,
   };
 }
@@ -100,11 +122,11 @@ async function resolveNeteaseOuterAudioUrl(id: string, fetchImpl: typeof fetch):
   return redirect.pathname === "/404" ? endpoint.href : redirect.href;
 }
 
-export async function resolveMetingAudioUrl(source: MetingSource, id: string, MetingClient: typeof Meting = Meting, fetchImpl: typeof fetch = fetch): Promise<string> {
+export async function resolveMetingAudioUrl(source: MetingSource, id: string, MetingClient: typeof Meting = BoundedMeting, fetchImpl: typeof fetch = boundedFetch): Promise<string> {
   const client = new MetingClient(source).format(true);
   let audio: MetingAudio;
   try {
-    audio = parseMetingJson(await client.url(id, 320)) as MetingAudio;
+    audio = parseMetingJson(await providerCall(() => client.url(id, 320))) as MetingAudio;
   } catch (error) {
     if (source !== "netease") throw error;
     audio = null;
@@ -224,15 +246,7 @@ export async function musicLibraryAudio(
   dependencies: MusicApiDependencies = {},
 ): Promise<Response> {
   const { target, trackId } = await configuredLibraryTrack(url, dependencies);
-  const fetchImpl = dependencies.fetchImpl || (async (input, init) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), LIBRARY_REQUEST_TIMEOUT_MS);
-    try {
-      return await fetch(input, { ...init, signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-  });
+  const fetchImpl = dependencies.fetchImpl || boundedFetch;
   return new Response(null, {
     status: 302,
     headers: {

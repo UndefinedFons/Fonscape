@@ -3,7 +3,7 @@ import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PostMetadata } from "../../src/types.ts";
 import { parseMarkdownSource, parseMusicReviewMetadata, parsePostMetadata } from "../../src/content/frontmatter.ts";
-import { getHomeContent } from "../../src/pages/homeContent.ts";
+import { getHomeContent, HOME_FEATURED_CHUNK_SIZE } from "../../src/pages/homeContent.ts";
 import { siteConfig } from "../../src/siteConfig.ts";
 
 export type SupportedImageExtension = ".avif" | ".jpeg" | ".jpg" | ".png" | ".webp";
@@ -192,7 +192,7 @@ export async function referencedLocalImages(): Promise<ResponsiveImageTargets> {
     }
   }
   const { featuredPosts, recentPosts } = getHomeContent(posts, [], {});
-  for (const post of new Set([...featuredPosts, ...recentPosts])) {
+  for (const post of new Set([...featuredPosts.slice(0, HOME_FEATURED_CHUNK_SIZE), ...recentPosts])) {
     const source = post.image;
     if (isLocalRasterSource(source)) criticalSources.add(source);
   }

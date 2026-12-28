@@ -25,7 +25,7 @@ import {
   parsePostMetadata,
   sortNewestFirst,
 } from "../src/content/frontmatter.ts";
-import { sortFeaturedPosts } from "../src/pages/homeContent.ts";
+import { HOME_FEATURED_CHUNK_SIZE, sortFeaturedPosts } from "../src/pages/homeContent.ts";
 import { sortMusicLibrary } from "../src/pages/musicContent.ts";
 import { markdownToPlainText } from "../src/content/markdown.ts";
 import { extractLocalRasterSources, isLocalRasterSource } from "./generate-responsive-images.ts";
@@ -81,7 +81,7 @@ export const CONTENT_SCHEMA_VERSION = 3;
 export const CONTENT_PAGE_CHUNK_SIZE = 50;
 export const CONTENT_INDEX_CHUNK_SIZE = 200;
 export const HOME_LATEST_LIMIT = 5;
-export const HOME_FEATURED_CHUNK_SIZE = 8;
+export { HOME_FEATURED_CHUNK_SIZE };
 export const INLINE_ENTRY_RAW_GZIP_LIMIT = 40 * 1024;
 
 const parserByType: Record<string, ContentParser> = {

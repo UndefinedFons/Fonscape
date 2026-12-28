@@ -80,6 +80,23 @@ export interface AccountReply extends Pick<PublicComment, "id" | "body" | "creat
   unread: boolean;
 }
 
+export interface NotificationCursor {
+  createdAt: number;
+  id: string;
+}
+
+export interface AccountRepliesResponse {
+  replies: AccountReply[];
+  hasMore?: boolean;
+  nextCursor?: NotificationCursor | null;
+}
+
+export interface AccountAdminCommentsResponse {
+  comments: AccountComment[];
+  hasMore?: boolean;
+  nextCursor?: NotificationCursor | null;
+}
+
 export interface DeleteCommentResponse {
   ok: true;
 }
@@ -98,8 +115,10 @@ export interface PublicApiResponses {
   "/me": { user: PublicUser };
   "/me/avatar": { user: PublicUser };
   "/me/comments": { comments: AccountComment[] };
-  "/me/replies": { replies: AccountReply[] };
-  "/me/admin-comments": { comments: AccountComment[] };
+  "/me/replies": AccountRepliesResponse;
+  [path: `/me/replies?${string}`]: AccountRepliesResponse;
+  "/me/admin-comments": AccountAdminCommentsResponse;
+  [path: `/me/admin-comments?${string}`]: AccountAdminCommentsResponse;
   "/comments": CreateCommentResponse;
   [path: `/comments?${string}`]: CommentListResponse;
   [path: `/comments/${string}`]: DeleteCommentResponse;
@@ -182,6 +201,15 @@ function accountReply(value: unknown): value is AccountReply {
     && typeof value.repliedToBody === "string" && nullableString(value.repliedToCommentId) && typeof value.unread === "boolean";
 }
 
+function notificationCursor(value: unknown): value is NotificationCursor {
+  return record(value) && count(value.createdAt) && typeof value.id === "string" && value.id.length > 0;
+}
+
+function notificationPaging(value: Record<string, unknown>): boolean {
+  return (value.hasMore === undefined || typeof value.hasMore === "boolean")
+    && (value.nextCursor === undefined || value.nextCursor === null || notificationCursor(value.nextCursor));
+}
+
 export function isPublicApiResponse<Path extends keyof PublicApiResponses>(path: Path, method: string, value: unknown): value is PublicApiResponses[Path] {
   if (!record(value)) return false;
   if (path === "/admin/setup") return method === "GET" ? typeof value.initialized === "boolean" : publicUser(value.user);
@@ -192,8 +220,13 @@ export function isPublicApiResponse<Path extends keyof PublicApiResponses>(path:
   if (path.startsWith("/profile/")) {
     return record(value.profile) && typeof value.profile.id === "string" && typeof value.profile.nickname === "string" && nullableString(value.profile.avatarUrl);
   }
-  if (path === "/me/comments" || path === "/me/admin-comments") return Array.isArray(value.comments) && value.comments.every(accountComment);
-  if (path === "/me/replies") return Array.isArray(value.replies) && value.replies.every(accountReply);
+  if (path === "/me/comments") return Array.isArray(value.comments) && value.comments.every(accountComment);
+  if (path === "/me/admin-comments" || path.startsWith("/me/admin-comments?")) {
+    return Array.isArray(value.comments) && value.comments.every(accountComment) && notificationPaging(value);
+  }
+  if (path === "/me/replies" || path.startsWith("/me/replies?")) {
+    return Array.isArray(value.replies) && value.replies.every(accountReply) && notificationPaging(value);
+  }
   if (path === "/comments") return publicComment(value.comment) && (value.replayed === undefined || typeof value.replayed === "boolean");
   if (path.startsWith("/comments?")) {
     return Array.isArray(value.comments) && value.comments.every(publicComment)

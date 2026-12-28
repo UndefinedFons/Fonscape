@@ -19,13 +19,10 @@ export {
   assertTargetExists,
   commentCapacityFailure,
   commentRateLimitFailure,
-  insertCommentAtomically,
   insertCommentWithRateLimitsAtomically,
   isCommentMutationRollback,
   prepareCommentRatePolicies,
 } from "./abuse/comments.ts";
-
-export { reserveRegistrationSlot } from "./abuse/storage.ts";
 
 export {
   cleanupRuntimeData,

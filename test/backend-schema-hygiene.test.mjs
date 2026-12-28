@@ -205,3 +205,17 @@ test("runtime schema remains a deliberate, machine-checkable snapshot", async ()
     await client.close();
   }
 });
+
+test("migrations do not introduce new duplicate numeric prefixes", async () => {
+  const migrations = await readMigrations();
+  const byPrefix = new Map();
+  for (const { name } of migrations) {
+    const prefix = name.slice(0, 4);
+    const list = byPrefix.get(prefix) || [];
+    list.push(name);
+    byPrefix.set(prefix, list);
+  }
+  const duplicates = [...byPrefix.entries()]
+    .filter(([prefix, names]) => names.length > 1 && prefix !== "0022");
+  assert.deepEqual(duplicates, []);
+});

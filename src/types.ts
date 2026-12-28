@@ -343,6 +343,8 @@ export interface HomeContent {
 
 export interface AccountCommentFeed<Item = AccountComment> {
   items: Item[];
+  hasMore?: boolean;
+  nextCursor?: { createdAt: number; id: string } | null;
 }
 
 export interface CommentThread {

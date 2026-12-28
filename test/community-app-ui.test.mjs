@@ -412,3 +412,128 @@ test("view recording retries failures and deduplicates successes without session
   assert.equal(calls, 2);
   assert.equal(stats().contentStats.post.first.views, 4);
 });
+
+test("AccountDialog resets local profile state when viewer switches directly between accounts", async () => {
+  harness.installDom("/friends");
+  let session = { ...member, id: "member-a", username: "usera", nickname: "账户甲" };
+  await harness.mountFixture({ handleApi: (url) => {
+    if (url.pathname === "/api/auth/session") return Response.json({ user: session });
+    if (url.pathname === "/api/comments") return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
+    return undefined;
+  } });
+  await waitFor(() => assert.ok(document.querySelector(".account-nav-button")));
+  await act(async () => document.querySelector(".account-nav-button").click());
+  const input = await waitFor(() => {
+    const field = document.querySelector(".account-profile-form input");
+    assert.ok(field);
+    return field;
+  });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "未保存昵称");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(document.querySelector(".account-profile-form input").value, "未保存昵称");
+
+  session = { ...member, id: "member-b", username: "userb", nickname: "账户乙" };
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => assert.equal(document.querySelector(".account-profile-form input")?.value, "账户乙"));
+});
+
+test("CommentComposer preserves new text entered while an earlier submission is in flight", async () => {
+  harness.installDom("/friends");
+  const pendingPost = Promise.withResolvers();
+  await harness.mountFixture({ handleApi: (url, options) => {
+    if (url.pathname !== "/api/comments") return undefined;
+    if (options.method === "POST") return pendingPost.promise;
+    return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
+  } });
+  const field = await waitFor(() => {
+    const item = document.querySelector(".comment-composer textarea");
+    assert.ok(item);
+    return item;
+  });
+  const setText = async (value) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await setText("第一条评论");
+  await act(async () => document.querySelector(".comment-composer").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  await setText("发送途中补充的草稿");
+  await act(async () => {
+    pendingPost.resolve(Response.json({ comment: commentFixture("sent", { body: "第一条评论" }) }, { status: 201 }));
+  });
+  assert.equal(field.value, "发送途中补充的草稿");
+});
+
+test("groupCommentThreads groups thousands of replies in chronological order", async () => {
+  const { groupCommentThreads } = await harness.viteServer.ssrLoadModule("/src/community/commentUtils.ts");
+  const root = commentFixture("root", { createdAt: 100 });
+  const replies = Array.from({ length: 3000 }, (_, index) => commentFixture(`reply-${index}`, {
+    parentId: "root",
+    createdAt: 3100 - index,
+  }));
+  const threads = groupCommentThreads([root, ...replies]);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].replies.length, 3000);
+  assert.equal(threads[0].replies[0].id, "reply-2999");
+  assert.equal(threads[0].replies.at(-1).id, "reply-0");
+});
+
+test("notification feeds retain cached items on refresh failure and offer retry when empty", async () => {
+  harness.installDom("/friends");
+  let failReplies = false;
+  await harness.mountFixture({ handleApi: (url) => {
+    if (url.pathname === "/api/me/replies") {
+      return failReplies
+        ? Response.json({ error: "暂不可用", code: "temporary_failure" }, { status: 503 })
+        : Response.json({
+          replies: [{
+            id: "reply-cached",
+            body: "已缓存回复",
+            createdAt: Date.now(),
+            contentType: "post",
+            contentSlug: "site-friends",
+            repliedToBody: "原文",
+            repliedToCommentId: "parent-1",
+            unread: true,
+            author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
+          }],
+          hasMore: false,
+          nextCursor: null,
+        });
+    }
+    if (url.pathname === "/api/comments") return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
+    return undefined;
+  } });
+  const closeAccountDialog = async () => {
+    const callbacks = [];
+    const originalSetTimeout = window.setTimeout;
+    const originalClearTimeout = window.clearTimeout;
+    window.setTimeout = (callback, delay, ...args) => delay === 240 ? (callbacks.push(callback), -1) : originalSetTimeout(callback, delay, ...args);
+    window.clearTimeout = (id) => { if (id !== -1) originalClearTimeout(id); };
+    try {
+      await act(async () => document.querySelector('.account-dialog [aria-label="关闭"]').click());
+      assert.equal(callbacks.length, 1);
+      await act(async () => callbacks[0]());
+      assert.equal(document.querySelector(".account-dialog"), null);
+    } finally {
+      window.setTimeout = originalSetTimeout;
+      window.clearTimeout = originalClearTimeout;
+    }
+  };
+  await waitFor(() => assert.ok(document.querySelector(".account-nav-button")));
+  await act(async () => document.querySelector(".account-nav-button").click());
+  await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
+  await act(async () => button("收到回复").click());
+  await waitFor(() => assert.match(document.querySelector(".account-reply-list")?.textContent || "", /已缓存回复/u));
+  await closeAccountDialog();
+
+  failReplies = true;
+  await act(async () => document.querySelector(".account-nav-button").click());
+  await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
+  await act(async () => button("收到回复").click());
+  await waitFor(() => assert.match(document.querySelector(".account-reply-list")?.textContent || "", /已缓存回复/u));
+  assert.equal(document.querySelector(".account-tab-panel .community-inline-error"), null);
+});

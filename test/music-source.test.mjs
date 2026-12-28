@@ -191,6 +191,13 @@ test("Meting normalization produces the existing local-track contract", async ()
     resolveMetingAudioUrl("tencent", "unsafe", FakeMeting),
     (error) => error instanceof ApiError && error.status === 502 && error.code === "music_provider_invalid",
   );
+  class ThrowingMeting extends FakeMeting {
+    async song() { throw new Error("upstream down"); }
+  }
+  await assert.rejects(
+    resolveMetingSong({ source: "netease", id: "27557102" }, ThrowingMeting),
+    (error) => error instanceof ApiError && error.status === 502 && error.code === "music_provider_failed",
+  );
 });
 
 test("NetEase playback falls back to the public outer URL at restricted runtimes", async () => {

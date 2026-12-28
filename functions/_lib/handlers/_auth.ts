@@ -19,13 +19,13 @@ import {
   protectAdminBootstrap,
   protectLogin,
   protectRegistration,
-  reserveRegistrationSlot,
 } from "../abuse.ts";
 import { adminSetupState, isUsernameConflict, publicSessionUser, userById, USER_FIELDS } from "./_shared.ts";
 
 import type { RequestContext, UserRow } from "../../types.ts";
 
 type AuthUserRow = UserRow & { password_hash: string; password_salt: string };
+const DUMMY_PASSWORD_SALT = "AAAAAAAAAAAAAAAAAAAAAA";
 
 export async function session(context: RequestContext): Promise<Response> {
   const user = await currentUser(context);
@@ -54,21 +54,30 @@ export async function register(context: RequestContext): Promise<Response> {
   const credentials = await hashPassword(password);
   const id = crypto.randomUUID();
   const now = Date.now();
-  const releaseRegistrationSlot = await reserveRegistrationSlot(db, context.env);
+  const maximumAccounts = limitFromEnv(context.env, "MAX_MEMBER_ACCOUNTS");
+  let results;
   try {
-    await db.batch([
-      db.prepare("INSERT INTO users (id, username, password_hash, password_salt, nickname, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(id, username, credentials.hash, credentials.salt, nickname, "member", now, now),
-      db.prepare("INSERT INTO account_usage (user_id, comments_created, updated_at) VALUES (?, 0, ?)").bind(id, now),
+    results = await db.batch([
+      db.prepare(`INSERT INTO users (id, username, password_hash, password_salt, nickname, role, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, 'member', ?, ?
+        WHERE COALESCE((SELECT value FROM storage_counters WHERE metric = 'member_accounts'), 0) < ?`)
+        .bind(id, username, credentials.hash, credentials.salt, nickname, now, now, maximumAccounts),
+      db.prepare(`INSERT INTO account_usage (user_id, comments_created, updated_at)
+        SELECT ?, 0, ?
+        FROM users WHERE id = ?`).bind(id, now, id),
+      db.prepare(`INSERT INTO storage_counters (metric, value, updated_at)
+        SELECT 'member_accounts', 1, ?
+        FROM users WHERE id = ?
+        ON CONFLICT(metric) DO UPDATE SET
+          value = storage_counters.value + 1,
+          updated_at = excluded.updated_at`).bind(now, id),
     ]);
   } catch (error) {
-    try {
-      await releaseRegistrationSlot();
-    } catch (rollbackError) {
-      console.error(JSON.stringify({ event: "registration_capacity_rollback_failed", error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError) }));
-    }
     if (isUsernameConflict(error)) throw new ApiError(409, "这个账户名已经被使用。", "username_exists");
     throw error;
+  }
+  if (Number(results[0]?.meta?.changes || 0) === 0) {
+    throw new ApiError(503, "注册名额暂时已满。", "registration_capacity_reached");
   }
   const auth = await createSession(db, id, context.request, limitFromEnv(context.env, "MAX_ACTIVE_SESSIONS"));
   const user = await userById(db, id) as UserRow;
@@ -140,7 +149,10 @@ export async function login(context: RequestContext): Promise<Response> {
   const user = await db.prepare(`SELECT ${USER_FIELDS} FROM users u
     LEFT JOIN user_avatars ua ON ua.user_id = u.id
     WHERE u.username = ? COLLATE NOCASE LIMIT 1`).bind(username).first<AuthUserRow>();
-  if (!user) throw new ApiError(401, "账户名或密码不正确。", "invalid_credentials");
+  if (!user) {
+    await hashPassword(password, DUMMY_PASSWORD_SALT);
+    throw new ApiError(401, "账户名或密码不正确。", "invalid_credentials");
+  }
   const credentials = await hashPassword(password, user.password_salt);
   const passwordMatches = await constantTimeEqual(credentials.hash, user.password_hash);
   if (!passwordIsString || !passwordMatches) {

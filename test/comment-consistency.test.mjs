@@ -1,11 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { insertCommentAtomically, insertCommentWithRateLimitsAtomically, reconcileRuntimeCounters } from "../functions/_lib/abuse.ts";
+import { commentCapacityFailure, insertCommentWithRateLimitsAtomically, reconcileRuntimeCounters } from "../functions/_lib/abuse.ts";
 import { onRequest } from "../functions/api/[[path]].ts";
-import { hashPassword, sha256 } from "../functions/_lib/community.ts";
+import { ApiError, hashPassword, sha256 } from "../functions/_lib/community.ts";
 import { migratedDatabase, requestContext, seedUser } from "./helpers/runtime-database.mjs";
 
+async function insertCommentAtomically(db, input, env) {
+  try {
+    await insertCommentWithRateLimitsAtomically(db, {
+      ...input,
+      requestHash: input.id,
+      env,
+    }, []);
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "comment_mutation_not_created") {
+      const capacity = await commentCapacityFailure(db, { userId: input.userId, target: input.target, env });
+      if (capacity) throw new ApiError(capacity.status, capacity.message, capacity.code);
+    }
+    throw error;
+  }
+}
+
 function withD1TriggerChangeCount(db) {
+  const commentStatements = new WeakSet();
   return {
     prepare(sql) {
       const statement = db.prepare(sql);
@@ -13,16 +30,17 @@ function withD1TriggerChangeCount(db) {
       return {
         bind(...values) {
           const bound = statement.bind(...values);
-          return {
-            async run() {
-              const result = await bound.run();
-              return { ...result, meta: { ...result.meta, changes: 4, rows_written: 4 } };
-            },
-          };
+          commentStatements.add(bound);
+          return bound;
         },
       };
     },
-    batch(statements) { return db.batch(statements); },
+    async batch(statements) {
+      const results = await db.batch(statements);
+      return results.map((result, index) => commentStatements.has(statements[index])
+        ? { ...result, meta: { ...result.meta, changes: 4, rows_written: 4 } }
+        : result);
+    },
   };
 }
 
@@ -382,7 +400,7 @@ test("reply insertion rechecks the visible thread root inside the atomic write",
     assert.equal((await response.json()).code, "invalid_parent");
     assert.equal((await client.execute({ sql: "SELECT COUNT(*) AS count FROM comments WHERE id = ?", args: [mutationId] })).rows[0].count, 0);
     assert.equal((await client.execute("SELECT COUNT(*) AS count FROM rate_limits")).rows[0].count, 0);
-    assert.equal((await client.execute("SELECT COUNT(*) AS count FROM comment_mutations")).rows[0].count, 0);
+    assert.equal((await client.execute({ sql: "SELECT COUNT(*) AS count FROM comment_mutations WHERE id = ?", args: [mutationId] })).rows[0].count, 0);
   } finally {
     await client.close();
   }
@@ -720,6 +738,151 @@ test("administrator comments work with an empty rate-limit policy set", async ()
       sql: "SELECT status FROM comment_mutations WHERE id = ?",
       args: [commentId],
     })).rows[0].status, "completed");
+  } finally {
+    await client.close();
+  }
+});
+
+test("administrator comments remain subject to per-user storage capacity", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now();
+    const admin = await seedUser(client, { id: "admin-cap", username: "admincap", nickname: "管理员", role: "admin", now });
+    const env = { MAX_COMMENTS_PER_USER: "1", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" };
+    const first = requestContext({
+      path: ["comments"], method: "POST", db, currentUser: admin,
+      env,
+      body: { type: "post", slug: "site-about", body: "第一条", clientMutationId: "11111111-1111-4111-8111-111111111111" },
+    });
+    assert.equal((await onRequest(first)).status, 201);
+    const second = requestContext({
+      path: ["comments"], method: "POST", db, currentUser: admin,
+      env,
+      body: { type: "post", slug: "site-about", body: "第二条", clientMutationId: "22222222-2222-4222-8222-222222222222" },
+    });
+    const blocked = await onRequest(second);
+    assert.equal(blocked.status, 429);
+    assert.equal((await blocked.json()).code, "comment_storage_limit");
+  } finally {
+    await client.close();
+  }
+});
+
+test("registration enforces member capacity atomically with storage_counters", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now();
+    await seedUser(client, { id: "admin-reg", username: "adminreg", nickname: "管理员", role: "admin", now });
+    const env = { MAX_MEMBER_ACCOUNTS: "1" };
+    const first = await onRequest(requestContext({
+      path: ["auth", "register"], method: "POST", db, env, currentUser: undefined,
+      body: { username: "readerOne", nickname: "读者一", password: "Password1" },
+    }));
+    assert.equal(first.status, 201);
+    const second = await onRequest(requestContext({
+      path: ["auth", "register"], method: "POST", db, env, currentUser: undefined,
+      body: { username: "readerTwo", nickname: "读者二", password: "Password2" },
+    }));
+    assert.equal(second.status, 503);
+    assert.equal((await second.json()).code, "registration_capacity_reached");
+    const state = (await client.execute(`SELECT
+      (SELECT COUNT(*) FROM users WHERE role = 'member') AS members,
+      (SELECT value FROM storage_counters WHERE metric = 'member_accounts') AS counter`)).rows[0];
+    assert.deepEqual(state, { members: 1, counter: 1 });
+  } finally {
+    await client.close();
+  }
+});
+
+test("notification feeds paginate beyond 100 unread items and reject malformed cursors", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now() - 10_000;
+    const admin = await seedUser(client, { id: "admin-inbox", username: "admininbox", nickname: "管理员", role: "admin", now });
+    const member = await seedUser(client, { id: "member-inbox", username: "memberinbox", nickname: "读者", role: "member", now });
+    const limits = { MAX_COMMENTS_PER_USER: "500", MAX_COMMENTS_PER_TARGET: "500", MAX_TOTAL_COMMENTS: "500" };
+    const target = { type: "post", slug: "site-about" };
+    await insertCommentAtomically(db, { id: "inbox-root", userId: admin.id, role: "admin", target, body: "主题", now: now + 1 }, limits);
+    const statements = [];
+    for (let index = 0; index < 101; index += 1) {
+      const ts = now + 10 + index;
+      statements.push({
+        sql: `INSERT INTO comments (id, content_type, content_slug, parent_id, reply_to_user_id, reply_to_comment_id, user_id, body, status, created_at, updated_at)
+          VALUES (?, 'post', 'site-about', NULL, NULL, NULL, ?, ?, 'published', ?, ?)`,
+        args: [`c-${String(index).padStart(3, "0")}`, member.id, `comment-${index}`, ts, ts],
+      });
+      statements.push({
+        sql: `INSERT INTO comments (id, content_type, content_slug, parent_id, reply_to_user_id, reply_to_comment_id, user_id, body, status, created_at, updated_at)
+          VALUES (?, 'post', 'site-about', 'inbox-root', ?, 'inbox-root', ?, ?, 'published', ?, ?)`,
+        args: [`r-${String(index).padStart(3, "0")}`, admin.id, member.id, `reply-${index}`, ts, ts],
+      });
+    }
+    await client.batch(statements, "write");
+
+    const invalidCursor = await onRequest(requestContext({
+      path: ["me", "replies"], query: "?beforeCreatedAt=1000", db, currentUser: admin,
+    }));
+    assert.equal(invalidCursor.status, 400);
+    assert.equal((await invalidCursor.json()).code, "invalid_notification_cursor");
+
+    const repliesPage1 = await (await onRequest(requestContext({ path: ["me", "replies"], db, currentUser: admin }))).json();
+    assert.equal(repliesPage1.replies.length, 100);
+    assert.equal(repliesPage1.hasMore, true);
+    assert.ok(repliesPage1.nextCursor);
+    const repliesPage2 = await (await onRequest(requestContext({
+      path: ["me", "replies"],
+      query: `?beforeCreatedAt=${repliesPage1.nextCursor.createdAt}&beforeId=${encodeURIComponent(repliesPage1.nextCursor.id)}`,
+      db,
+      currentUser: admin,
+    }))).json();
+    assert.equal(repliesPage2.replies.length, 1);
+    assert.equal(repliesPage2.hasMore, false);
+    assert.equal(repliesPage2.nextCursor, null);
+    assert.equal(repliesPage2.replies[0].id, "r-000");
+
+    const receivedPage1 = await (await onRequest(requestContext({ path: ["me", "admin-comments"], db, currentUser: admin }))).json();
+    assert.equal(receivedPage1.comments.length, 100);
+    assert.equal(receivedPage1.hasMore, true);
+    const receivedPage2 = await (await onRequest(requestContext({
+      path: ["me", "admin-comments"],
+      query: `?beforeCreatedAt=${receivedPage1.nextCursor.createdAt}&beforeId=${encodeURIComponent(receivedPage1.nextCursor.id)}`,
+      db,
+      currentUser: admin,
+    }))).json();
+    assert.equal(receivedPage2.comments.length, 1);
+    assert.equal(receivedPage2.hasMore, false);
+    assert.equal(receivedPage2.comments[0].id, "c-000");
+  } finally {
+    await client.close();
+  }
+});
+
+test("listComments reads counts, page resolution, roots, and replies in one batch snapshot", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now();
+    await seedUser(client, { now });
+    await insertCommentAtomically(db, {
+      id: "snap-root", userId: "member-1", role: "member",
+      target: { type: "post", slug: "site-about" }, body: "已有评论", now,
+    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
+    let batchCalls = 0;
+    const observedDb = {
+      prepare: (...args) => db.prepare(...args),
+      async batch(statements) {
+        batchCalls += 1;
+        return db.batch(statements);
+      },
+    };
+    const response = await onRequest(requestContext({
+      path: ["comments"], query: "?type=post&slug=site-about&comment=snap-root", db: observedDb, currentUser: undefined,
+    }));
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(batchCalls, 1);
+    assert.equal(body.total, 1);
+    assert.equal(body.comments.length, 1);
+    assert.equal(body.comments[0].id, "snap-root");
   } finally {
     await client.close();
   }

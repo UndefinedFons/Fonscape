@@ -681,3 +681,41 @@ for (const failure of ["read", "write"]) {
     assert.equal(dataset.glass, "off");
   });
 }
+
+test("music cards omit play buttons for non-Meting URLs and MusicStage handles trailing slashes", async () => {
+  harness.installDom("/music/songs/example/");
+  const [{ MusicRecord }, { MusicStage }, { musicSession }] = await Promise.all([
+    harness.viteServer.ssrLoadModule("/src/components/MusicRecord.tsx"),
+    harness.viteServer.ssrLoadModule("/src/components/MusicStage.tsx"),
+    harness.viteServer.ssrLoadModule("/src/musicSession.ts"),
+  ]);
+  const externalEntry = {
+    slug: "external",
+    section: "songs",
+    sourceTitle: "外部曲目",
+    title: "",
+    date: "2026-01-01",
+    url: "https://example.com/listen/external",
+    featured: false,
+    firstParagraph: "",
+    wordCount: 0,
+  };
+  await harness.mountComponent(createElement(MusicRecord, { entry: externalEntry }));
+  assert.equal(document.querySelector(".music-record > button"), null, "external links must not render an inert play button");
+
+  const loaded = [];
+  const originalLoad = musicSession.load;
+  musicSession.load = async (entry) => { loaded.push(entry.slug); };
+  try {
+    const playableEntry = {
+      ...externalEntry,
+      slug: "example",
+      url: "https://music.163.com/song?id=27557102",
+    };
+    await act(async () => harness.mountedRoot.render(createElement(MusicStage, { seed: playableEntry })));
+    assert.deepEqual(loaded, ["example"]);
+  } finally {
+    musicSession.load = originalLoad;
+    musicSession.stop();
+  }
+});

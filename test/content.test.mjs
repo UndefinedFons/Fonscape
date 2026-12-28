@@ -24,10 +24,23 @@ const definitions = [
   ["music", "music", parseMusicReview, (entry) => `${entry.section}/${entry.slug}`],
 ];
 
+async function listMarkdownFiles(directory, prefix = "") {
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error));
+  const files = [];
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (entry.name.startsWith(".")) continue;
+    const relativeName = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const fullPath = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...await listMarkdownFiles(fullPath, relativeName));
+    else if (entry.isFile() && entry.name.endsWith(".md")) files.push(relativeName);
+  }
+  return files;
+}
+
 test("every Markdown content file is discovered and represented in the API target manifest", async () => {
   for (const [type, directory, parser, target] of definitions) {
     const root = join(process.cwd(), "src", "content", directory);
-    const names = (await readdir(root)).filter((name) => name.endsWith(".md")).sort();
+    const names = await listMarkdownFiles(root);
     const parsedTargets = [];
     for (const name of names) {
       const path = join(root, name);
@@ -36,6 +49,14 @@ test("every Markdown content file is discovered and represented in the API targe
     const systemTargets = type === "post" ? ["site-about", "site-friends"] : [];
     assert.deepEqual([...parsedTargets, ...systemTargets].sort(), staticContentTargets[type]);
   }
+});
+
+test("reserved system slugs and overly long music targets are rejected", () => {
+  for (const reserved of ["site-about", "site-friends"]) {
+    assert.throws(() => parsePost(`${reserved}.md`, `---\ntitle: "冲突"\ndate: "2026-01-01"\ncategory: "记录"\n---\n正文`), /系统保留地址/u);
+  }
+  const longSlug = "a".repeat(115);
+  assert.throws(() => parseMusicReview(`${longSlug}.md`, `---\nslug: "${longSlug}"\ndate: "2026-01-01"\nsection: "songs"\nsourceTitle: "超长曲目"\n---\n正文`), /超过 120 个字符上限/u);
 });
 
 test("poems retain their complete line-oriented body", () => {

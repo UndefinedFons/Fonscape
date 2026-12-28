@@ -192,6 +192,7 @@ test("runtime maintenance keeps request cleanup separate from counter reconcilia
   try {
     await client.execute("CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)");
     await client.execute("CREATE TABLE rate_limits (key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL)");
+    await client.execute("CREATE TABLE comment_mutations (id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at INTEGER NOT NULL)");
     await client.execute("CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL)");
     await client.execute("CREATE TABLE comments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, content_type TEXT NOT NULL, content_slug TEXT NOT NULL, parent_id TEXT, status TEXT NOT NULL)");
     await client.execute("CREATE TABLE account_usage (user_id TEXT PRIMARY KEY, comments_created INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
@@ -203,6 +204,9 @@ test("runtime maintenance keeps request cleanup separate from counter reconcilia
       { sql: "INSERT INTO sessions VALUES (?, ?)", args: ["active", 1_001] },
       { sql: "INSERT INTO rate_limits VALUES (?, ?)", args: ["stale", 1_000 - 9 * 86_400_000] },
       { sql: "INSERT INTO rate_limits VALUES (?, ?)", args: ["fresh", 1_000] },
+      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["old-completed", "completed", 1_000 - 31 * 86_400_000] },
+      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["recent-completed", "completed", 1_000 - 29 * 86_400_000] },
+      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["old-pending", "pending", 1_000 - 31 * 86_400_000] },
       { sql: "INSERT INTO users VALUES (?, ?)", args: ["member-1", "member"] },
       { sql: "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?)", args: ["published", "member-1", "post", "example", null, "published"] },
       { sql: "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?)", args: ["deleted", "member-1", "post", "example", null, "deleted"] },
@@ -210,9 +214,13 @@ test("runtime maintenance keeps request cleanup separate from counter reconcilia
     ], "write");
     const db = createTursoD1Database({ client });
     const cleanup = await cleanupRuntimeData(db, 1_000);
-    assert.deepEqual(cleanup, { expiredSessions: 1, staleRateLimits: 1 });
+    assert.deepEqual(cleanup, { expiredSessions: 1, staleRateLimits: 1, staleCommentMutations: 1 });
     assert.deepEqual((await client.execute("SELECT id_hash FROM sessions ORDER BY id_hash")).rows, [{ id_hash: "active" }]);
     assert.deepEqual((await client.execute("SELECT key FROM rate_limits ORDER BY key")).rows, [{ key: "fresh" }]);
+    assert.deepEqual((await client.execute("SELECT id FROM comment_mutations ORDER BY id")).rows, [
+      { id: "old-pending" },
+      { id: "recent-completed" },
+    ]);
     assert.deepEqual((await client.execute("SELECT comments_created FROM account_usage")).rows, [{ comments_created: 99 }]);
     const reconciliation = await reconcileRuntimeCounters(db, 1_000);
     assert.deepEqual(reconciliation, { reconciledAccounts: 1 });

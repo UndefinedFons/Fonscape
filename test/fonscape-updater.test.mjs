@@ -235,7 +235,45 @@ test("migration history refuses to overwrite a changed checksum", async (context
     "--reconcile-theme",
     "--apply",
   ]), /存在不能自动处理的冲突/u);
+  await assert.rejects(main([
+    "update",
+    "--project", data.project,
+    "--source-dir", data.source,
+    "--target-dir", data.target,
+    "--take-incoming", "migrations/0001_setup.sql",
+    "--apply",
+  ]), /历史迁移文件不可通过 --take-incoming 覆盖/u);
+  const resolutions = join(data.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
+  await put(resolutions, "migrations/0001_setup.sql", "SELECT 'target';\n");
+  await assert.rejects(main([
+    "update",
+    "--project", data.project,
+    "--source-dir", data.source,
+    "--target-dir", data.target,
+    "--resolutions", resolutions,
+    "--apply",
+  ]), /历史迁移文件不可通过 --resolutions 覆盖或删除/u);
   assert.equal(await readFile(join(data.project, "migrations/0001_setup.sql"), "utf8"), "SELECT 'installed';\n");
+});
+
+test("manual rollback rejects backups from a different installed version", async (context) => {
+  const data = await fixture();
+  context.after(() => rm(data.root, { recursive: true, force: true }));
+  await main([
+    "update",
+    "--project", data.project,
+    "--source-dir", data.source,
+    "--target-dir", data.target,
+    "--apply",
+  ]);
+  const backupsRoot = join(data.project, ".fonscape-update", "backups");
+  const [backupName] = await readdir(backupsRoot);
+  await put(data.project, ".fonscape-version", "1.2.0\n");
+  await assert.rejects(
+    main(["update", "--project", data.project, "--rollback", relative(data.project, join(backupsRoot, backupName))]),
+    /跨版本回滚/u,
+  );
+  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.2.0\n");
 });
 
 test("real env files stay user-owned while the public env example three-way merges", async (context) => {

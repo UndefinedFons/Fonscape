@@ -289,7 +289,7 @@ function ArticleFilterDialog({ tags, series, selectedTag, selectedSeries, onTag,
     window.clearTimeout(closeTimerRef.current);
     onClose();
   }, [onClose]);
-  const requestClose = () => {
+  const requestClose = useCallback(() => {
     if (phase === "closing") return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finishClose();
@@ -298,7 +298,7 @@ function ArticleFilterDialog({ tags, series, selectedTag, selectedSeries, onTag,
     setPhase("closing");
     window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(finishClose, 520);
-  };
+  }, [finishClose, phase]);
   useEffect(() => lockPageScroll(), []);
   useEffect(() => {
     if (phase !== "entering") return undefined;
@@ -312,7 +312,11 @@ function ArticleFilterDialog({ tags, series, selectedTag, selectedSeries, onTag,
     };
   }, [phase]);
   useEffect(() => () => window.clearTimeout(closeTimerRef.current), []);
-  useEffect(() => { const onKey = (event: KeyboardEvent) => event.key === "Escape" && requestClose(); window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && requestClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [requestClose]);
   const switchMode = (nextMode: "tag" | "series") => { if (nextMode === mode) return; if (nextMode === "tag") onSeries(""); else onTag(""); setMode(nextMode); };
   const handleTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && event.propertyName === "opacity" && phase === "closing") finishClose();

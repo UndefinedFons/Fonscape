@@ -44,74 +44,16 @@ interface RateLimitRow extends DatabaseRow {
 }
 
 /**
- * Insert and validate one comment in a single SQLite write statement. D1 and
- * libSQL serialize the conditional INSERT together with its counter triggers,
- * so concurrent writers cannot pass a stale read-side capacity check. The
- * comment rate-limit windows remain enforced before this capacity write.
+ * Insert a comment, check capacities, validate reply target, and charge rate
+ * limits in one D1/libSQL batch transaction. The CHECK constraint on
+ * comment_mutations rolls back every write in the batch when the comment
+ * cannot be created.
  */
-export async function insertCommentAtomically(db: Database, {
-  id,
-  userId,
-  role,
-  target,
-  body,
-  parentId = null,
-  replyToUserId = null,
-  replyToCommentId = null,
-  now = Date.now(),
-}: CommentInsertInput, env: AppEnv): Promise<void> {
-  const userMaximum = limitFromEnv(env, "MAX_COMMENTS_PER_USER");
-  const targetMaximum = limitFromEnv(env, "MAX_COMMENTS_PER_TARGET");
-  const totalMaximum = limitFromEnv(env, "MAX_TOTAL_COMMENTS");
-  const result = await db.prepare(`INSERT INTO comments
-    (id, content_type, content_slug, parent_id, reply_to_user_id,
-      reply_to_comment_id, user_id, body, status, created_at, updated_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?
-    WHERE EXISTS (
-      SELECT 1 FROM storage_counters
-      WHERE metric = 'comments_created' AND value < ?
-    )
-      AND (? = 'admin' OR EXISTS (
-        SELECT 1 FROM account_usage
-        WHERE user_id = ? AND comments_created < ?
-      ))
-      AND COALESCE((
-        SELECT active_comments FROM comment_target_usage
-        WHERE content_type = ? AND content_slug = ?
-      ), 0) < ?`)
-    .bind(
-      id, target.type, target.slug, parentId, replyToUserId,
-      replyToCommentId, userId, body, now, now,
-      totalMaximum, role, userId, userMaximum,
-      target.type, target.slug, targetMaximum,
-    ).run();
-  if (Number(result.meta?.changes || 0) > 0) return;
-
-  const state = await db.prepare(`SELECT
-    CASE WHEN ? != 'admin' AND NOT EXISTS (
-      SELECT 1 FROM account_usage WHERE user_id = ? AND comments_created < ?
-    ) THEN 1 ELSE 0 END AS user_full,
-    CASE WHEN COALESCE((
-      SELECT active_comments FROM comment_target_usage
-      WHERE content_type = ? AND content_slug = ?
-    ), 0) >= ? THEN 1 ELSE 0 END AS target_full,
-    CASE WHEN COALESCE((
-      SELECT value FROM storage_counters WHERE metric = 'comments_created'
-    ), ?) >= ? THEN 1 ELSE 0 END AS total_full`)
-    .bind(
-      role, userId, userMaximum,
-      target.type, target.slug, targetMaximum,
-      totalMaximum, totalMaximum,
-    ).first<CapacityRow>();
-  if (Number(state?.user_full || 0)) throw new ApiError(429, "该账户已达到评论存储上限。", "comment_storage_limit");
-  if (Number(state?.target_full || 0)) throw new ApiError(429, "该页面的评论数量已达到上限。", "comment_target_full");
-  throw new ApiError(503, "评论区暂时无法接收更多内容。", "comment_capacity_reached");
-}
 
 export async function insertCommentWithRateLimitsAtomically(db: Database, {
   id,
   userId,
-  role,
+  role: _role,
   target,
   body,
   parentId = null,
@@ -169,10 +111,10 @@ export async function insertCommentWithRateLimitsAtomically(db: Database, {
         SELECT 1 FROM storage_counters
         WHERE metric = 'comments_created' AND value < ?
       )
-      AND (? = 'admin' OR EXISTS (
+      AND EXISTS (
         SELECT 1 FROM account_usage
         WHERE user_id = ? AND comments_created < ?
-      ))
+      )
       AND COALESCE((
         SELECT active_comments FROM comment_target_usage
         WHERE content_type = ? AND content_slug = ?
@@ -191,7 +133,7 @@ export async function insertCommentWithRateLimitsAtomically(db: Database, {
       ${rateReadyClause}`).bind(
     id, target.type, target.slug, parentId, replyToUserId,
     replyToCommentId, userId, body, now, now,
-    id, claimToken, id, totalMaximum, role, userId, userMaximum,
+    id, claimToken, id, totalMaximum, userId, userMaximum,
     target.type, target.slug, targetMaximum,
     parentId, parentId, replyToCommentId, parentId,
     target.type, target.slug, target.type, target.slug,
@@ -246,13 +188,13 @@ export async function prepareCommentRatePolicies(context: RequestContext, user: 
 
 export async function commentCapacityFailure(
   db: Database,
-  { role, userId, target, env }: { role: UserRole; userId: string; target: ContentTarget; env: AppEnv },
+  { userId, target, env }: { role?: UserRole; userId: string; target: ContentTarget; env: AppEnv },
 ): Promise<RateLimitFailure | null> {
   const userMaximum = limitFromEnv(env, "MAX_COMMENTS_PER_USER");
   const targetMaximum = limitFromEnv(env, "MAX_COMMENTS_PER_TARGET");
   const totalMaximum = limitFromEnv(env, "MAX_TOTAL_COMMENTS");
   const state = await db.prepare(`SELECT
-    CASE WHEN ? != 'admin' AND NOT EXISTS (
+    CASE WHEN NOT EXISTS (
       SELECT 1 FROM account_usage WHERE user_id = ? AND comments_created < ?
     ) THEN 1 ELSE 0 END AS user_full,
     CASE WHEN COALESCE((
@@ -262,7 +204,7 @@ export async function commentCapacityFailure(
     CASE WHEN COALESCE((
       SELECT value FROM storage_counters WHERE metric = 'comments_created'
     ), ?) >= ? THEN 1 ELSE 0 END AS total_full`)
-    .bind(role, userId, userMaximum, target.type, target.slug, targetMaximum, totalMaximum, totalMaximum).first<CapacityRow>();
+    .bind(userId, userMaximum, target.type, target.slug, targetMaximum, totalMaximum, totalMaximum).first<CapacityRow>();
   if (Number(state?.user_full || 0)) return { status: 429, message: "该账户已达到评论存储上限。", code: "comment_storage_limit" };
   if (Number(state?.target_full || 0)) return { status: 429, message: "该页面的评论数量已达到上限。", code: "comment_target_full" };
   if (Number(state?.total_full || 0)) return { status: 503, message: "评论区暂时无法接收更多内容。", code: "comment_capacity_reached" };
