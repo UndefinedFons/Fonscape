@@ -1,4 +1,4 @@
-import { ApiError } from "../community.ts";
+import { ApiError, publicUser } from "../community.ts";
 
 import type { Database, DatabaseRow, RequestContext, UserRow } from "../../types.ts";
 
@@ -18,6 +18,31 @@ export async function userById(db: Database, userId: string): Promise<UserRow | 
   return db.prepare(`SELECT ${USER_FIELDS} FROM users u
     LEFT JOIN user_avatars ua ON ua.user_id = u.id
     WHERE u.id = ? LIMIT 1`).bind(userId).first<UserRow>();
+}
+
+export async function publicSessionUser(db: Database, user: UserRow) {
+  const notificationsSeenAt = Number(user.notifications_seen_at || user.created_at || 0);
+  const adminCommentsSeenAt = Number(user.admin_comments_seen_at || user.created_at || 0);
+  const [unreadReplies, unreadAdminComments] = await db.batch<DatabaseRow & { count: number }>([
+    db.prepare(`SELECT COUNT(*) AS count FROM comments c
+      WHERE c.reply_to_user_id = ? AND c.user_id != ? AND c.status = 'published' AND c.created_at > ?
+        AND (c.parent_id IS NULL OR EXISTS (
+          SELECT 1 FROM comments parent WHERE parent.id = c.parent_id AND parent.status = 'published'
+        ))
+        AND NOT EXISTS (SELECT 1 FROM comment_notification_reads notification_read
+          WHERE notification_read.user_id = ? AND notification_read.comment_id = c.id)`)
+      .bind(user.id, user.id, notificationsSeenAt, user.id),
+    db.prepare(`SELECT COUNT(*) AS count FROM comments c
+      WHERE ? = 'admin' AND c.user_id != ? AND c.parent_id IS NULL AND c.status = 'published' AND c.created_at > ?
+        AND NOT EXISTS (SELECT 1 FROM comment_notification_reads notification_read
+          WHERE notification_read.user_id = ? AND notification_read.comment_id = c.id)`)
+      .bind(user.role, user.id, adminCommentsSeenAt, user.id),
+  ]);
+  return publicUser({
+    ...user,
+    unread_replies: unreadReplies.results?.[0]?.count || 0,
+    unread_admin_comments: unreadAdminComments.results?.[0]?.count || 0,
+  });
 }
 
 export function routeParts(context: RequestContext): string[] {

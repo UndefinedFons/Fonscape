@@ -1,10 +1,10 @@
-import { memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useCommunity } from "./community/CommunityProvider.tsx";
 import { ArticleOutlinePopover, Header } from "./components/Header.tsx";
 import { Footer } from "./components/Footer.tsx";
 import { RouteErrorBoundary } from "./components/AppErrorBoundary.tsx";
-import { DialogFrame, DialogSkeleton } from "./components/DialogFrame.tsx";
+import { DialogFrame } from "./components/DialogFrame.tsx";
 import { AccountDialog, preloadAccount, preloadDialogs, RouteContent, SearchDialog, SettingsDialog } from "./appRoutes.tsx";
 import { cancelArticleHeadingScroll, scrollToArticleHeading } from "./articleOutlineScroll.ts";
 import { parseRoutePath, parseRouteQuery } from "./routeState.ts";
@@ -161,19 +161,11 @@ export function App() {
         <>
           <Footer />
           <DialogFrame kind="search" open={searchOpen} onClose={() => setSearchOpen(false)} label="搜索博客内容">
-            {(requestClose, markLoadingShown) => (
-              <Suspense fallback={<DialogSkeleton kind="search" onShown={markLoadingShown} />}>
-                <RouteErrorBoundary>
-                  <SearchDialog onClose={requestClose} />
-                </RouteErrorBoundary>
-              </Suspense>
-            )}
+            {(requestClose) => <SearchDialog onClose={requestClose} />}
           </DialogFrame>
           <DialogFrame kind="settings" open={settingsOpen} onClose={() => setSettingsOpen(false)} label="显示设置">
-            {(requestClose, markLoadingShown) => (
-              <Suspense fallback={<DialogSkeleton kind="settings" onShown={markLoadingShown} />}>
-                <SettingsDialog glassEnabled={glassEnabled} onGlassChange={handleGlassChange} onClose={requestClose} />
-              </Suspense>
+            {(requestClose) => (
+              <SettingsDialog glassEnabled={glassEnabled} onGlassChange={handleGlassChange} onClose={requestClose} />
             )}
           </DialogFrame>
           {siteConfig.showCommunity && (
@@ -183,11 +175,7 @@ export function App() {
               onClose={closeAccount}
               label={viewer ? "个人中心" : "账户登录"}
             >
-              {(requestClose, markLoadingShown) => (
-                <Suspense fallback={<DialogSkeleton kind="account" onShown={markLoadingShown} />}>
-                  <AccountDialog onClose={requestClose} />
-                </Suspense>
-              )}
+              {(requestClose) => <AccountDialog onClose={requestClose} />}
             </DialogFrame>
           )}
           {siteConfig.showCommunity && accountNotice && (

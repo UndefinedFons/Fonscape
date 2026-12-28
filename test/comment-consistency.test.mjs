@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { insertCommentAtomically, insertCommentWithRateLimitsAtomically, reconcileRuntimeCounters } from "../functions/_lib/abuse.ts";
 import { onRequest } from "../functions/api/[[path]].ts";
-import { sha256 } from "../functions/_lib/community.ts";
+import { hashPassword, sha256 } from "../functions/_lib/community.ts";
 import { migratedDatabase, requestContext, seedUser } from "./helpers/runtime-database.mjs";
 
 function withD1TriggerChangeCount(db) {
@@ -519,6 +519,47 @@ test("admin comment notification receipts are also per message", async () => {
     ]);
     const session = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: admin }))).json();
     assert.equal(session.user.unreadAdminComments, 1);
+  } finally {
+    await client.close();
+  }
+});
+
+test("profile, avatar and login responses preserve the session's unread counts", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now() - 10000;
+    const admin = await seedUser(client, { id: "admin-1", username: "admin01", nickname: "管理员", role: "admin", now });
+    const writer = await seedUser(client, { id: "member-1", now });
+    const credentials = await hashPassword("Admin123");
+    await client.execute({ sql: "UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?", args: [credentials.hash, credentials.salt, admin.id] });
+    const limits = { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" };
+    const target = { type: "post", slug: "site-about" };
+    await insertCommentAtomically(db, { id: "admin-root", userId: admin.id, role: "admin", target, body: "主题", now: now + 1 }, limits);
+    await insertCommentAtomically(db, { id: "unread-reply", userId: writer.id, role: "member", target, body: "回复",
+      parentId: "admin-root", replyToUserId: admin.id, replyToCommentId: "admin-root", now: now + 2 }, limits);
+    await insertCommentAtomically(db, { id: "unread-comment", userId: writer.id, role: "member", target, body: "新评论", now: now + 3 }, limits);
+    const getUser = async (context) => {
+      const response = await onRequest(context);
+      await context.settle();
+      assert.equal(response.status, 200);
+      return (await response.json()).user;
+    };
+    const counts = (user) => [user.unreadReplies, user.unreadAdminComments];
+    assert.deepEqual(counts(await getUser(requestContext({ path: ["auth", "session"], db, currentUser: admin }))), [1, 1]);
+    const updated = await getUser(requestContext({ path: ["me"], method: "PATCH", db, currentUser: admin, body: { nickname: "新昵称" } }));
+    assert.equal(updated.nickname, "新昵称");
+    assert.deepEqual(counts(updated), [1, 1]);
+    const avatar = requestContext({ path: ["me", "avatar"], method: "POST", db, currentUser: admin });
+    avatar.request = new Request("https://example.test/api/me/avatar", {
+      method: "POST", headers: { "Content-Type": "image/png" }, body: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    });
+    const withAvatar = await getUser(avatar);
+    assert.ok(withAvatar.avatarUrl);
+    assert.deepEqual(counts(withAvatar), [1, 1]);
+    const loggedIn = await getUser(requestContext({ path: ["auth", "login"], method: "POST", db, body: { username: admin.username, password: "Admin123" } }));
+    assert.deepEqual(counts(loggedIn), [1, 1]);
+    assert.deepEqual(counts(await getUser(requestContext({ path: ["auth", "session"], db, currentUser: admin }))), [1, 1]);
+    assert.equal((await client.execute("SELECT COUNT(*) AS count FROM comment_notification_reads")).rows[0].count, 0);
   } finally {
     await client.close();
   }

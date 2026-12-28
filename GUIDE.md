@@ -517,16 +517,18 @@ Checks 与部署工作流会在安装依赖后恢复响应式图片缓存。缓�
 
 ## 升级
 
-升级前提交或备份站点改动，并单独备份 D1 或 Turso 数据库。Updater 默认只显示计划，不写入文件：
+升级前提交或备份站点改动。Updater 默认预演，自动选择官方仓库最新发布的稳定版。核对计划后，使用 `--to <目标版本>` 指定预演时确认的版本号（如 `1.2.3`）。
+
+结合升级计划和部署流程检查数据库变更。如果升级不会改变数据库结构或已有数据，无需备份数据库。若有待执行的迁移、数据回填、批量改写或清理，请在执行前单独备份 D1 或 Turso。部署会自动执行这些操作时，请在触发部署前完成备份。
 
 ```bash
 pnpm fonscape update
-pnpm fonscape update --apply
+pnpm fonscape update --to <目标版本> --apply
 pnpm install --frozen-lockfile
 pnpm check
 ```
 
-Updater 会保护站点配置、Markdown 内容、友链、图片、音频与真实环境变量，并在应用前把将要改写的文件备份到 `.fonscape-update/backups/`。升级到指定版本时使用 `--to <目标版本>`。
+Updater 会保护站点配置、Markdown 内容、友链、图片、音频与真实环境变量，并在应用前把将要改写的文件备份到 `.fonscape-update/backups/`。
 
 站点依赖随目标版本的 `package.json` 与 `pnpm-lock.yaml` 一同更新。`.github/dependabot.yml` 只用于 Fonscape 上游仓库的依赖维护，Updater 不会同步或修改它；通过一键部署复制的仓库如不需要每周的依赖升级 Pull Request，可以删除该文件。
 

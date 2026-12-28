@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, PointerEvent } from "react";
 import { paginationPositions } from "./routeState.ts";
 
@@ -93,8 +93,10 @@ function usePagination<T>(items: readonly T[], pageSize: number, resetKey: strin
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = items.slice((safePage - 1) * pageSize, safePage * pageSize);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (storageKeyRef.current === storageKey) return;
+    window.clearTimeout(timerRef.current!);
+    timerRef.current = null;
     storageKeyRef.current = storageKey;
     setPage(paginationPositions.get(storageKey) || 1);
     setLeaving(false);
@@ -106,11 +108,15 @@ function usePagination<T>(items: readonly T[], pageSize: number, resetKey: strin
     if (next === safePage || leaving) return;
     setLeaving(true);
     timerRef.current = window.setTimeout(() => {
+      if (storageKeyRef.current !== storageKey) return;
+      timerRef.current = null;
       setPage(next);
       paginationPositions.set(storageKey, next);
       setLeaving(false);
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-      window.requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" }));
+      window.requestAnimationFrame(() => {
+        if (storageKeyRef.current === storageKey) topRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+      });
     }, 150);
   };
   return { page: safePage, pageItems, totalPages, leaving, topRef, changePage };

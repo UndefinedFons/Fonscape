@@ -3,6 +3,7 @@ import test from "node:test";
 import { act, createElement, Suspense, use, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { communityOnConfig, configFixturePlugin, createAppTestHarness, installFetch } from "./helpers/app-ui-harness.mjs";
 import { createTestViteServer, installJsdom, patchGlobals, waitFor } from "./helpers/vite-dom.mjs";
 
 let server;
@@ -218,6 +219,43 @@ test("a failed later collection chunk preserves loaded items and retries the sam
     restore();
   }
 });
+
+for (const [opener, modulePath, ready] of [
+  ["打开显示设置", "/components/Dialogs.tsx", '[aria-label="关闭设置"]'],
+  ["登录或注册", "/community/AccountDialog.tsx", 'input[name="password"]'],
+]) {
+  test(`${opener} retries a failed module inside the original dialog`, async (t) => {
+    const harness = createAppTestHarness();
+    harness.installDom("/");
+    installFetch();
+    let offline = true;
+    const fixture = await createTestViteServer({ plugins: [configFixturePlugin(communityOnConfig), {
+      name: "temporary-dialog-failure",
+      enforce: "pre",
+      load(id) {
+        if (offline && id.endsWith(modulePath)) throw new Error("temporary module failure");
+        return null;
+      },
+    }] });
+    t.mock.method(console, "error", () => {});
+    try {
+      await harness.mountApp(fixture);
+      const page = document.querySelector("main");
+      assert.ok(page);
+      await act(async () => document.querySelector(`[aria-label="${opener}"]`).click());
+      const dialog = document.querySelector('[role="dialog"]');
+      await waitFor(() => assert.equal(dialog?.querySelector('[role="alert"] button')?.textContent, "重试"));
+      offline = false;
+      await act(async () => dialog.querySelector('[role="alert"] button').click());
+      await waitFor(() => assert.ok(dialog.querySelector(ready)));
+      assert.equal(document.querySelector('[role="dialog"]'), dialog);
+      assert.equal(document.querySelector("main"), page);
+    } finally {
+      await harness.cleanupAfterEach();
+      await fixture.close();
+    }
+  });
+}
 
 test("retry loads a failed route module again without reloading the application", async (t) => {
   let attempts = 0;
