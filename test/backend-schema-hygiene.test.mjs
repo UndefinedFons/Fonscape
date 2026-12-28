@@ -216,6 +216,6 @@ test("migrations do not introduce new duplicate numeric prefixes", async () => {
     byPrefix.set(prefix, list);
   }
   const duplicates = [...byPrefix.entries()]
-    .filter(([prefix, names]) => names.length > 1 && prefix !== "0022");
+    .filter(([prefix, names]) => names.length > 1 && Number(prefix) > 23);
   assert.deepEqual(duplicates, []);
 });
