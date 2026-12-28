@@ -39,7 +39,7 @@ export function MyMessages({ contentLookup, onClose }: AccountFeedProps) {
       });
     return () => { alive = false; };
   }, [viewer.id]);
-  useEffect(() => load(false), [load]);
+  useEffect(() => load(true), [load]);
   const retry = () => {
     setState((current) => ({ ...current, loading: true, error: "" }));
     load(true);
@@ -129,7 +129,7 @@ export function MyReplies({ contentLookup, onClose }: AccountFeedProps) {
       });
     return () => { alive = false; };
   }, [viewer.id]);
-  useEffect(() => load(false), [load]);
+  useEffect(() => load(true), [load]);
   const retry = () => {
     setState((current) => ({ ...current, loading: true, error: "" }));
     load(true);
@@ -236,7 +236,7 @@ export function ReceivedComments({ contentLookup, onClose }: AccountFeedProps) {
       });
     return () => { alive = false; };
   }, [viewer.id]);
-  useEffect(() => load(false), [load]);
+  useEffect(() => load(true), [load]);
   const retry = () => {
     setState((current) => ({ ...current, loading: true, error: "" }));
     load(true);

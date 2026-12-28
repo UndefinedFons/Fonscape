@@ -537,3 +537,73 @@ test("notification feeds retain cached items on refresh failure and offer retry 
   await waitFor(() => assert.match(document.querySelector(".account-reply-list")?.textContent || "", /已缓存回复/u));
   assert.equal(document.querySelector(".account-tab-panel .community-inline-error"), null);
 });
+
+test("notification tabs revalidate after initial prefetch while the account dialog remains open", async () => {
+  harness.installDom("/friends");
+  let adminSession = { ...member, id: "admin-1", username: "admin", nickname: "站长", role: "admin", unreadReplies: 0, unreadAdminComments: 0 };
+  let replyRequests = 0;
+  let adminCommentRequests = 0;
+  let hasNewNotifications = false;
+  await harness.mountFixture({ handleApi: (url) => {
+    if (url.pathname === "/api/auth/session") return Response.json({ user: adminSession });
+    if (url.pathname === "/api/me/comments") return Response.json({ comments: [] });
+    if (url.pathname === "/api/me/replies") {
+      replyRequests += 1;
+      const body = hasNewNotifications ? "新回复" : "旧回复";
+      return Response.json({
+        replies: [{
+          id: hasNewNotifications ? "reply-new" : "reply-old",
+          body,
+          createdAt: Date.now(),
+          contentType: "post",
+          contentSlug: "site-friends",
+          repliedToBody: "原文",
+          repliedToCommentId: "parent-1",
+          unread: hasNewNotifications,
+          author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
+        }],
+        hasMore: false,
+        nextCursor: null,
+      });
+    }
+    if (url.pathname === "/api/me/admin-comments") {
+      adminCommentRequests += 1;
+      const body = hasNewNotifications ? "新评论" : "旧评论";
+      return Response.json({
+        comments: [commentFixture(hasNewNotifications ? "comment-new" : "comment-old", {
+          body,
+          createdAt: Date.now(),
+          contentType: "post",
+          contentSlug: "site-friends",
+          unread: hasNewNotifications,
+          author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
+        })],
+        hasMore: false,
+        nextCursor: null,
+      });
+    }
+    if (url.pathname === "/api/comments") return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
+    return undefined;
+  } });
+  await waitFor(() => assert.ok(document.querySelector(".account-nav-button")));
+  await act(async () => document.querySelector(".account-nav-button").click());
+  await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
+  await waitFor(() => assert.equal(replyRequests, 1));
+  await waitFor(() => assert.equal(adminCommentRequests, 1));
+  // Let initial prefetch promise resolutions settle into cache before activating tabs.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  hasNewNotifications = true;
+  adminSession = { ...adminSession, unreadReplies: 1, unreadAdminComments: 1 };
+  const tabButton = (label) => [...document.querySelectorAll('.account-mode-tabs [role="tab"]')].find((item) => item.textContent?.includes(label));
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => assert.ok(tabButton("收到回复")?.textContent?.includes("1")));
+
+  await act(async () => tabButton("收到回复").click());
+  await waitFor(() => assert.match(document.querySelector(".account-reply-list")?.textContent || "", /新回复/u));
+  assert.ok(replyRequests >= 2, "activating 收到回复 must revalidate after prefetch completes");
+
+  await act(async () => tabButton("收到评论").click());
+  await waitFor(() => assert.match(document.querySelector(".account-received-list")?.textContent || "", /新评论/u));
+  assert.ok(adminCommentRequests >= 2, "activating 收到评论 must revalidate after prefetch completes");
+});
