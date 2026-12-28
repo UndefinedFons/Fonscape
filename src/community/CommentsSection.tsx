@@ -4,6 +4,7 @@ import { WarningCircle } from "@phosphor-icons/react/WarningCircle";
 import { Pagination } from "../components/Pagination.tsx";
 import { StableCommentComposer } from "./CommentComposer.tsx";
 import { CommentItem } from "./CommentItem.tsx";
+import { useCommunity } from "./CommunityProvider.tsx";
 import { useCommentsSection } from "./useCommentsSection.ts";
 import type { ContentType, OnStatsChange } from "../types.ts";
 
@@ -14,7 +15,12 @@ interface CommentsSectionProps {
 }
 
 export function CommentsSection(props: CommentsSectionProps) {
-  return siteConfig.showCommunity ? <EnabledCommentsSection {...props} /> : null;
+  return siteConfig.showCommunity ? <CommunityCommentsSection {...props} /> : null;
+}
+
+function CommunityCommentsSection(props: CommentsSectionProps) {
+  const { viewer } = useCommunity();
+  return <EnabledCommentsSection key={viewer?.id || "guest"} {...props} />;
 }
 
 function EnabledCommentsSection({ targetType, slug, onStatsChange }: CommentsSectionProps) {

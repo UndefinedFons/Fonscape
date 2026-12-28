@@ -11,7 +11,7 @@ import { X } from "@phosphor-icons/react/X";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArticleCard } from "../components/Cards.tsx";
 import { Pagination } from "../components/Pagination.tsx";
-import { contentRoute, siteConfig } from "../content/index.ts";
+import { contentRoute, getCollectionDescriptor, siteConfig } from "../content/index.ts";
 import { usePagination, useResponsivePageSize } from "../hooks.ts";
 import { lockPageScroll } from "../lockPageScroll.ts";
 import { ARTICLE_INDEX_DEFAULTS, articleIndexState, parseRouteQuery, replaceRoute, updateArticleIndexState } from "../routeState.ts";
@@ -22,6 +22,7 @@ import { useProgressiveCollection } from "../useProgressiveCollection.ts";
 
 export function PostsPage({ query, stats, onStatsTargets }: { query: string; stats: ContentStats; onStatsTargets: OnStatsTargets }) {
   const { items: posts, error: collectionError, retry: retryCollection } = useProgressiveCollection("post");
+  const collectionComplete = posts.length >= (getCollectionDescriptor("post")?.count || 0);
   const parameters = useMemo(() => new URLSearchParams(query), [query]);
   const allTags = [...new Set(posts.flatMap((post) => post.tags || []))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const allSeries = ([...new Set(posts.map((post) => post.series).filter(Boolean))] as string[]).sort((a, b) => a.localeCompare(b, "zh-CN"));
@@ -35,8 +36,11 @@ export function PostsPage({ query, stats, onStatsTargets }: { query: string; sta
   const categories = getPostCategories(siteConfig);
   const initialCategory = categories.includes(initialIndexState.category) ? initialIndexState.category : "全部";
   const [category, setCategory] = useState(initialCategory);
-  const [selectedTag, setSelectedTag] = useState(allTags.includes(requestedTag) ? requestedTag : initialIndexState.tag);
-  const [selectedSeries, setSelectedSeries] = useState(allSeries.includes(requestedSeries) ? requestedSeries : initialIndexState.series);
+  const [tagIntent, setSelectedTag] = useState(requestedTag || initialIndexState.tag);
+  const [seriesIntent, setSelectedSeries] = useState(requestedSeries || initialIndexState.series);
+  // A URL filter can refer to an entry in a chunk that has not arrived yet.
+  const selectedTag = !collectionComplete || allTags.includes(tagIntent) ? tagIntent : "";
+  const selectedSeries = !collectionComplete || allSeries.includes(seriesIntent) ? seriesIntent : "";
   const [filterOpen, setFilterOpen] = useState(hasFilterParameter);
   const [view, setView] = useState(requestedView === "archive" ? "archive" : initialIndexState.view);
   const [viewSwitching, setViewSwitching] = useState(false);
@@ -44,8 +48,6 @@ export function PostsPage({ query, stats, onStatsTargets }: { query: string; sta
   const [filterResultsLeaving, setFilterResultsLeaving] = useState(false);
   const viewSwitchTimer = useRef(0);
   const filterSummaryTimer = useRef(0);
-  const requestedTagSelection = allTags.includes(requestedTag) ? requestedTag : "";
-  const requestedSeriesSelection = allSeries.includes(requestedSeries) ? requestedSeries : "";
   const queryState = useRef({ query, followUrl: hasFilterParameter || hasRequestedFilter || requestedView === "archive", category: initialCategory });
   useEffect(() => {
     if (queryState.current.query !== query) queryState.current = { query, followUrl: true, category: "全部" };
@@ -56,11 +58,11 @@ export function PostsPage({ query, stats, onStatsTargets }: { query: string; sta
     setFilterSummaryClosing(false);
     setFilterResultsLeaving(false);
     setCategory(queryState.current.category);
-    setSelectedTag(requestedTagSelection);
-    setSelectedSeries(requestedSeriesSelection);
+    setSelectedTag(requestedTag);
+    setSelectedSeries(requestedSeries);
     setView(requestedView === "archive" ? "archive" : "cards");
     setFilterOpen(hasFilterParameter);
-  }, [query, hasFilterParameter, requestedSeriesSelection, requestedTagSelection, requestedView]);
+  }, [query, hasFilterParameter, requestedSeries, requestedTag, requestedView]);
   useEffect(() => { updateArticleIndexState({ category, tag: selectedTag, series: selectedSeries, view }); }, [category, selectedTag, selectedSeries, view]);
   useEffect(() => () => {
     window.clearTimeout(viewSwitchTimer.current);
@@ -230,6 +232,10 @@ export function PostsPage({ query, stats, onStatsTargets }: { query: string; sta
                     imageLoading={index === 0 ? "eager" : "lazy"}
                   />
                 ))
+              ) : !collectionComplete ? (
+                <div className="section-empty" role="status">
+                  <p>{collectionError ? "部分文章尚未加载" : "正在加载文章…"}</p>
+                </div>
               ) : posts.length ? (
                 <div className="section-empty">
                   <Funnel size={34} weight="duotone" />

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import {
   ALLOWED_SEED_PATHS,
+  CANONICAL_REPOSITORY,
   MANDATORY_USER_PATTERNS,
   PUBLIC_ENV_TEMPLATE_PATH,
   SEMVER,
@@ -158,6 +159,21 @@ export function runGit(args: string[], options: GitOptions = {}): Promise<GitStr
 }
 
 export async function discoverLatest(repository: string): Promise<string> {
+  if (repository === CANONICAL_REPOSITORY) {
+    const response = await fetch("https://api.github.com/repos/UndefinedFons/Fonscape/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`查询 GitHub 稳定版失败（HTTP ${response.status}），请稍后重试或用 --to 指定已发布的版本。`);
+    const release: unknown = await response.json();
+    if (!isRecord(release) || release.draft !== false || release.prerelease !== false
+      || !release.published_at || typeof release.tag_name !== "string"
+      || !release.tag_name.startsWith("v") || !SEMVER.test(release.tag_name)) {
+      throw new Error("未能确认 GitHub 已发布的稳定版，请检查 Release 信息。");
+    }
+    return normalizeVersion(release.tag_name);
+  }
+  // Custom Git remotes may not have a GitHub Releases API.
   const { stdout } = await runGit(["ls-remote", "--refs", "--tags", repository]);
   return latestStableVersion(stdout.split("\n").map((line) => line.split("refs/tags/v")[1]).filter(Boolean));
 }

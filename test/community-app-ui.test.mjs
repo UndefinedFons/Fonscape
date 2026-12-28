@@ -70,6 +70,52 @@ test("session refreshes cannot overwrite newer authentication or session results
   assert.equal(document.querySelector("p").textContent, "member-1:ready");
 });
 
+test("a temporary session failure preserves a reply draft and identity changes discard it", async () => {
+  harness.installDom("/friends");
+  let session = member;
+  let unavailable = false;
+  const comments = [commentFixture("thread")];
+  await harness.mountFixture({ handleApi: (url) => {
+    if (url.pathname === "/api/auth/session") {
+      return unavailable
+        ? Response.json({ error: "temporary failure", code: "temporary_failure" }, { status: 503 })
+        : Response.json({ user: session });
+    }
+    if (url.pathname === "/api/comments") return Response.json({ comments, total: 1, page: 1, pageSize: 20, totalPages: 1 });
+    return undefined;
+  } });
+  const replyButton = () => document.querySelector("#comment-thread .comment-actions button");
+  const replyField = () => document.querySelector(".comment-composer--reply textarea");
+  await waitFor(() => assert.ok(replyButton()));
+  await act(async () => replyButton().click());
+  const field = await waitFor(() => { assert.ok(replyField()); return replyField(); });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, "尚未发送");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  unavailable = true;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  assert.equal(replyField(), field, "a temporary failure keeps the mounted editor");
+  assert.equal(replyField().value, "尚未发送");
+  unavailable = false;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  assert.equal(replyField().value, "尚未发送", "refreshing the same identity keeps the draft");
+  session = { ...member, id: "member-2", username: "other" };
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => assert.ok(replyButton()));
+  assert.equal(replyField(), null, "switching identities closes the previous editor");
+  await act(async () => replyButton().click());
+  assert.equal(replyField()?.value, "", "the new identity cannot see the previous draft");
+  session = null;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => assert.equal(replyField(), null));
+  session = member;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => assert.ok(replyButton()));
+  await act(async () => replyButton().click());
+  assert.equal(replyField()?.value, "", "a confirmed sign-out also discards the draft");
+});
+
 test("a published comment updates the article card count after returning to the list", async () => {
   harness.installDom("/posts");
   let comments = [];

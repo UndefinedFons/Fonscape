@@ -2,7 +2,6 @@ import {
   ApiError,
   json,
   normalizeNickname,
-  publicUser,
   readJson,
   readLimitedBody,
   requireDatabase,
@@ -10,7 +9,7 @@ import {
   versionedAvatarUrl,
 } from "../community.ts";
 import { protectAvatar, protectProfileUpdate } from "../abuse.ts";
-import { userById } from "./_shared.ts";
+import { publicSessionUser, userById } from "./_shared.ts";
 
 import type { DatabaseField, RequestContext, UserRow } from "../../types.ts";
 
@@ -27,7 +26,7 @@ export async function updateMe(context: RequestContext): Promise<Response> {
   await db.prepare("UPDATE users SET nickname = ?, updated_at = ? WHERE id = ?").bind(nickname, now, user.id).run();
   const updated = await userById(db, user.id) as UserRow;
   context.data.currentUser = updated;
-  return json({ user: publicUser(updated) });
+  return json({ user: await publicSessionUser(db, updated) });
 }
 
 export async function uploadAvatar(context: RequestContext): Promise<Response> {
@@ -60,7 +59,7 @@ export async function uploadAvatar(context: RequestContext): Promise<Response> {
   }
   const updated = await userById(db, user.id) as UserRow;
   context.data.currentUser = updated;
-  return json({ user: publicUser(updated) });
+  return json({ user: await publicSessionUser(db, updated) });
 }
 
 function avatarBody(value: unknown): Uint8Array {

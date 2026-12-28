@@ -3,6 +3,8 @@ import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
+import { CANONICAL_REPOSITORY } from "../scripts/fonscape-update/constants.ts";
+import { discoverLatest } from "../scripts/fonscape-update/versions.ts";
 import {
   classifyPath,
   compareVersions,
@@ -93,6 +95,22 @@ test("semantic versions are strict and stable tags sort numerically", () => {
   assert.equal(compareVersions("1.10.0", "1.9.9") > 0, true);
   assert.equal(latestStableVersion(["v1.9.0", "v1.10.0", "v2.0.0-beta.1"]), "1.10.0");
   assert.throws(() => normalizeVersion("1.1"), /X\.Y\.Z/u);
+});
+
+test("official updates require a published stable GitHub release", async (t) => {
+  const stable = { tag_name: "v1.2.3", draft: false, prerelease: false, published_at: "2026-01-02T00:00:00Z" };
+  let response = Response.json(stable);
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "https://api.github.com/repos/UndefinedFons/Fonscape/releases/latest");
+    return response;
+  });
+  assert.equal(await discoverLatest(CANONICAL_REPOSITORY), "1.2.3");
+  for (const invalid of [{ draft: true }, { prerelease: true }, { published_at: null }, { tag_name: "v2.0.0-rc.1" }]) {
+    response = Response.json({ ...stable, ...invalid });
+    await assert.rejects(discoverLatest(CANONICAL_REPOSITORY), /稳定版/u);
+  }
+  response = new Response(null, { status: 503 });
+  await assert.rejects(discoverLatest(CANONICAL_REPOSITORY), /503/u);
 });
 
 test("manifest ownership gives user files priority over broad theme paths", () => {

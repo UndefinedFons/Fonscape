@@ -21,9 +21,9 @@ import {
   protectRegistration,
   reserveRegistrationSlot,
 } from "../abuse.ts";
-import { adminSetupState, isUsernameConflict, userById, USER_FIELDS } from "./_shared.ts";
+import { adminSetupState, isUsernameConflict, publicSessionUser, userById, USER_FIELDS } from "./_shared.ts";
 
-import type { DatabaseRow, RequestContext, UserRow } from "../../types.ts";
+import type { RequestContext, UserRow } from "../../types.ts";
 
 type AuthUserRow = UserRow & { password_hash: string; password_salt: string };
 
@@ -36,29 +36,7 @@ export async function session(context: RequestContext): Promise<Response> {
     return json({ user: null, accountNotice: "该账户已被管理员停用，当前登录已退出。" }, 200, { "Set-Cookie": clearSessionCookie(context.request) });
   }
   const db = requireDatabase(context.env);
-  const notificationsSeenAt = Number(user.notifications_seen_at || user.created_at || 0);
-  const adminCommentsSeenAt = Number(user.admin_comments_seen_at || user.created_at || 0);
-  const [unreadReplies, unreadAdminComments] = await db.batch<DatabaseRow & { count: number }>([
-    db.prepare(`SELECT COUNT(*) AS count FROM comments c
-      WHERE c.reply_to_user_id = ? AND c.user_id != ? AND c.status = 'published' AND c.created_at > ?
-        AND (c.parent_id IS NULL OR EXISTS (
-          SELECT 1 FROM comments parent WHERE parent.id = c.parent_id AND parent.status = 'published'
-        ))
-        AND NOT EXISTS (SELECT 1 FROM comment_notification_reads notification_read
-          WHERE notification_read.user_id = ? AND notification_read.comment_id = c.id)`)
-      .bind(user.id, user.id, notificationsSeenAt, user.id),
-    db.prepare(`SELECT COUNT(*) AS count FROM comments c
-      WHERE ? = 'admin' AND c.user_id != ? AND c.parent_id IS NULL AND c.status = 'published' AND c.created_at > ?
-        AND NOT EXISTS (SELECT 1 FROM comment_notification_reads notification_read
-          WHERE notification_read.user_id = ? AND notification_read.comment_id = c.id)`)
-      .bind(user.role, user.id, adminCommentsSeenAt, user.id),
-  ]);
-  const publicViewer = publicUser({
-    ...user,
-    unread_replies: unreadReplies.results?.[0]?.count || 0,
-    unread_admin_comments: unreadAdminComments.results?.[0]?.count || 0,
-  });
-  return json({ user: publicViewer });
+  return json({ user: await publicSessionUser(db, user) });
 }
 
 export async function register(context: RequestContext): Promise<Response> {
@@ -170,7 +148,7 @@ export async function login(context: RequestContext): Promise<Response> {
   }
   if (user.status !== "active") throw new ApiError(403, "该账户暂时无法登录。", "account_banned");
   const auth = await createSession(db, user.id, context.request, limitFromEnv(context.env, "MAX_ACTIVE_SESSIONS"));
-  return json({ user: publicUser(user) }, 200, { "Set-Cookie": auth.cookie });
+  return json({ user: await publicSessionUser(db, user) }, 200, { "Set-Cookie": auth.cookie });
 }
 
 export async function logout(context: RequestContext): Promise<Response> {

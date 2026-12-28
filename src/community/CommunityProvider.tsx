@@ -54,7 +54,7 @@ export function CommunityProvider({ children }: { children?: ReactNode }) {
       updateViewer(result.user);
       if (result.accountNotice) setAccountNotice(result.accountNotice);
     } catch {
-      if (revision === sessionRevision.current) updateViewer(null);
+      if (revision === sessionRevision.current) setLoading(false);
     }
   }, [updateViewer]);
 

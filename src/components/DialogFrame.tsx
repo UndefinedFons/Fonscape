@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { X } from "@phosphor-icons/react/X";
 import { lockPageScroll } from "../lockPageScroll.ts";
 import { prefersReducedMotion } from "../navigation.ts";
 import { useModalFocus } from "../useModalFocus.ts";
+import { RouteErrorBoundary } from "./AppErrorBoundary.tsx";
 
 export type DialogKind = "search" | "settings" | "account";
 type FrameCallback = () => void;
 
 const DIALOG_CLOSE_DELAYS: Record<DialogKind, number> = { search: 240, settings: 260, account: 240 };
 
-export function DialogSkeleton({ kind, onShown }: { kind: DialogKind; onShown: () => void }) {
+function DialogSkeleton({ kind, onShown }: { kind: DialogKind; onShown: () => void }) {
   useEffect(() => { onShown(); }, [onShown]);
   return <div className={`dialog-skeleton-content dialog-skeleton-content--${kind}`} aria-hidden="true">
     <span className="dialog-skeleton-line dialog-skeleton-line--title" />
@@ -25,7 +26,7 @@ export function DialogFrame({ kind, open, onClose, label, children }: {
   open: boolean;
   onClose: () => void;
   label: string;
-  children: (requestClose: (callback?: FrameCallback | MouseEvent<HTMLButtonElement>) => void, markLoadingShown: () => void) => ReactNode;
+  children: (requestClose: (callback?: FrameCallback | MouseEvent<HTMLButtonElement>) => void) => ReactNode;
 }) {
   const [closing, setClosing] = useState(false);
   const [loadingShown, setLoadingShown] = useState(false);
@@ -83,7 +84,9 @@ export function DialogFrame({ kind, open, onClose, label, children }: {
   return <div className={backdropClass} onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
     <section ref={dialogRef} tabIndex={-1} className={`${kind}-dialog${loadingShown ? " had-loading" : ""}`} role="dialog" aria-modal="true" aria-label={label}>
       {account && <button className="account-dialog-close" type="button" aria-label="关闭" onClick={() => requestClose()}><X size={19} /></button>}
-      {children(requestClose, markLoadingShown)}
+      <Suspense fallback={<DialogSkeleton kind={kind} onShown={markLoadingShown} />}>
+        <RouteErrorBoundary>{children(requestClose)}</RouteErrorBoundary>
+      </Suspense>
     </section>
   </div>;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, createElement } from "react";
+import { act, createElement, Suspense } from "react";
 import {
   button,
   createAppTestHarness,
@@ -531,6 +531,86 @@ test("post URL filters clear on navigation and detail return preserves category 
   await act(async () => document.querySelector('nav[aria-label="主导航"] a[href="/posts"]').click());
   await waitFor(() => assert.ok(document.querySelector(".article-grid")));
   assert.equal(location.search, "");
+});
+
+async function mountPostIndex(query, chunks) {
+  harness.installDom("/posts" + (query ? "?" + query : ""));
+  let idle;
+  window.requestIdleCallback = (callback) => { idle = callback; return 1; };
+  const server = await harness.createCustomServer({});
+  const { contentManifest } = await server.ssrLoadModule("/functions/_generated/content-metadata.js");
+  contentManifest.collections.post.pageChunkCount = chunks.length;
+  contentManifest.collections.post.count = chunks.flat().length;
+  globalThis.fetch = async (input) => {
+    const match = String(input).match(/\/pages\/post\/(\d+)\.json$/u);
+    if (!match) throw new Error("Unexpected request: " + input);
+    return Response.json(chunks[Number(match[1])]);
+  };
+  const { PostsPage } = await server.ssrLoadModule("/src/pages/PostsPage.tsx");
+  await harness.mountComponent(createElement(Suspense, { fallback: null },
+    createElement(PostsPage, { query, stats: {}, onStatsTargets() {} })));
+  await waitFor(() => assert.ok(document.querySelector(".article-grid")));
+  return () => {
+    assert.ok(idle, "the next chunk is scheduled");
+    return idle();
+  };
+}
+
+function indexPost(slug, category = "记录", extra = {}) {
+  return { slug, title: slug, category, date: "2026-09-29", tags: [], series: null,
+    featured: false, firstParagraph: "", wordCount: 0, outline: [], ...extra };
+}
+
+function indexTitles() {
+  return [...document.querySelectorAll(".article-grid .article-card h2")].map((heading) => heading.textContent);
+}
+
+for (const [parameter, value, match] of [
+  ["tag", "rare", { tags: ["rare"] }],
+  ["series", "rare-series", { series: "rare-series" }],
+]) {
+  test(`a URL ${parameter} remains active when changing category before its chunk arrives`, async () => {
+    const firstChunk = Array.from({ length: 50 }, (_, index) => indexPost("post-" + index));
+    const secondChunk = [indexPost("last", "记录", match)];
+    const loadNext = await mountPostIndex(new URLSearchParams({ [parameter]: value }).toString(), [firstChunk, secondChunk]);
+    await act(async () => document.querySelector('.article-type-tabs button[title="记录"]').click());
+    assert.equal(document.querySelector('.article-grid [role="status"]')?.textContent, "正在加载文章…");
+    await act(async () => { await loadNext(); });
+    assert.deepEqual(indexTitles(), ["last"]);
+    assert.equal(new URLSearchParams(location.search).get(parameter), value);
+  });
+}
+
+test("an invalid URL filter is ignored after the collection finishes loading", async () => {
+  const loadNext = await mountPostIndex("tag=missing&series=missing", [[indexPost("first")], [indexPost("last")]]);
+  assert.equal(document.querySelector('.article-grid [role="status"]')?.textContent, "正在加载文章…");
+  await act(async () => { await loadNext(); });
+  assert.deepEqual(indexTitles(), ["first", "last"]);
+  assert.equal(document.querySelector(".active-filter-summary"), null);
+});
+
+test("changing category cancels a pending page change from the previous category", async (t) => {
+  await mountPostIndex("", [Array.from({ length: 12 }, (_, index) => indexPost("post-" + index))]);
+  const pending = new Map();
+  let sequence = 0;
+  t.mock.method(window, "setTimeout", (callback) => {
+    const id = ++sequence;
+    pending.set(id, callback);
+    return id;
+  });
+  t.mock.method(window, "clearTimeout", (id) => pending.delete(id));
+  t.mock.method(window, "requestAnimationFrame", () => 0);
+  const advance = () => act(async () => {
+    for (const [id, callback] of [...pending]) if (pending.delete(id)) callback();
+  });
+  const secondPage = () => document.querySelector('button[aria-label="第 2 页"]').click();
+  await act(async () => secondPage());
+  await act(async () => document.querySelector('.article-type-tabs button[title="记录"]').click());
+  await advance();
+  assert.equal(indexTitles()[0], "post-0");
+  await act(async () => secondPage());
+  await advance();
+  assert.equal(indexTitles()[0], "post-6");
 });
 
 test("series navigation uses generated facets for the current chapter and both boundaries", async () => {
