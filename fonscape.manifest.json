@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "2.2.5",
+  "version": "2.2.6",
   "ownership": {
     "user": [
       ".env",
@@ -66,20 +66,7 @@
       "tsconfig.backend.json",
       "tsconfig.scripts.json",
       "vite.config.mjs",
-      "worker/**",
-      "src/browserStorage.ts",
-      "src/musicTypes.ts",
-      "src/musicLyrics.ts",
-      "src/musicSession.ts",
-      "src/useMusicSession.ts",
-      "src/components/MusicMiniPlayer.tsx",
-      "src/components/MusicStage.tsx",
-      "src/components/MusicQueueDialog.tsx",
-      "src/components/MusicRecord.tsx",
-      "src/styles/music.css",
-      "src/styles/music-queue.css",
-      "src/styles/music-mini-player.css",
-      "scripts/music-metadata.ts"
+      "worker/**"
     ]
   }
 }

@@ -56,6 +56,10 @@
 .community-primary-button:hover:not(:disabled) { filter:brightness(1.05); transform:translateY(-1px); }
 .community-primary-button:disabled { opacity:.48; cursor:not-allowed; }
 .community-form-error,.community-inline-error { margin:0; color:#b23662; font-size:12px; line-height:1.6; }
+.community-inline-error>button { margin-left:8px; min-height:28px; padding:0 10px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--text); cursor:pointer; font-size:11px; }
+.account-feed-more { width:100%; min-height:36px; margin-top:4px; border:1px solid var(--line); border-radius:11px; background:var(--surface); color:var(--muted); cursor:pointer; font-size:12px; transition:border-color .2s ease,color .2s ease; }
+.account-feed-more:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+.account-feed-more:disabled { opacity:.5; cursor:default; }
 :root[data-theme="dark"] .community-form-error,:root[data-theme="dark"] .community-inline-error { color:#ff9dbe; }
 .community-form-message { margin:0; color:var(--accent); font-size:12px; }
 .account-profile-header { display:grid; grid-template-columns:84px minmax(0,1fr); align-items:center; gap:18px; padding-right:40px; }

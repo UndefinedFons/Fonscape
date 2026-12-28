@@ -15,9 +15,12 @@ export function consumeCommentTarget() {
 
 export function groupCommentThreads(comments: PublicComment[]): CommentThread[] {
   const replies = new Map<string, PublicComment[]>();
-  comments.forEach((comment) => {
-    if (comment.parentId) replies.set(comment.parentId, [...(replies.get(comment.parentId) || []), comment]);
-  });
+  for (const comment of comments) {
+    if (!comment.parentId) continue;
+    const bucket = replies.get(comment.parentId);
+    if (bucket) bucket.push(comment);
+    else replies.set(comment.parentId, [comment]);
+  }
   return comments
     .filter((comment) => !comment.parentId)
     .sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())

@@ -11,6 +11,8 @@ interface HomeContentResult {
   musicCount: number;
 }
 
+export const HOME_FEATURED_CHUNK_SIZE = 8;
+
 export function sortFeaturedPosts<T extends FeaturedPost>(posts: readonly T[]): T[] {
   return [...posts]
     .filter((post) => post.featured)

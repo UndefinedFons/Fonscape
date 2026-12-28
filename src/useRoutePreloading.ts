@@ -45,7 +45,7 @@ export function useRoutePreloading(route: string, routeRef: RefObject<{ path: st
     let idleId: number | null = null;
     let timerId: number | null = null;
     let loaded = document.readyState === "complete";
-    const compact = window.matchMedia("(max-width:760px)").matches;
+    const isCompactViewport = () => window.matchMedia("(max-width:760px)").matches;
     const currentVariant = pathVariant(routeRef.current.path);
     const pendingPaths = PRIMARY_HERO_PATHS.filter((path) => isSiteRouteEnabled(path, siteConfig) && pathVariant(path) !== currentVariant);
     let lastIntentAt = 0;
@@ -63,7 +63,7 @@ export function useRoutePreloading(route: string, routeRef: RefObject<{ path: st
       if (!isSiteRouteEnabled(path, siteConfig)) return;
       lastIntentAt = performance.now();
       const strongIntent = event.type === "pointerdown" || event.type === "touchstart";
-      void preloadHeroAssets(path, compact, strongIntent ? "high" : "low");
+      void preloadHeroAssets(path, isCompactViewport(), strongIntent ? "high" : "low");
       void preloadRouteModule(path).catch(() => {});
       if (strongIntent) void preloadRouteContent(path);
     };
@@ -91,7 +91,7 @@ export function useRoutePreloading(route: string, routeRef: RefObject<{ path: st
         return;
       }
       warming = true;
-      void preloadHeroAssets(path, compact, "low").finally(() => {
+      void preloadHeroAssets(path, isCompactViewport(), "low").finally(() => {
         warming = false;
         scheduleNext();
       });

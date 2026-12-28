@@ -191,6 +191,9 @@ export async function resolveConflicts(
     }
   }
   for (const conflict of plan.conflicts) {
+    if (conflict.reason === "immutable-history-file-changed") {
+      throw new Error(`历史迁移文件不可通过 --resolutions 覆盖或删除：${conflict.path}。请保留已有迁移，并通过新增追加迁移处理变更。`);
+    }
     const resolvedPath = join(resolutionDirectory, conflict.path);
     const deleteMarker = `${resolvedPath}.fonscape-delete`;
     const content = await readOptional(resolvedPath);
@@ -211,6 +214,9 @@ export async function takeIncomingFiles(plan: UpdatePlan, paths: readonly string
   for (const path of new Set(paths)) {
     const conflictIndex = plan.conflicts.findIndex((item) => item.path === path);
     if (conflictIndex < 0) throw new Error(`--take-incoming 指定的文件不是当前未解决冲突：${path}`);
+    if (plan.conflicts[conflictIndex].reason === "immutable-history-file-changed") {
+      throw new Error(`历史迁移文件不可通过 --take-incoming 覆盖：${path}。请保留已有迁移，并通过新增追加迁移处理变更。`);
+    }
     const [conflict] = plan.conflicts.splice(conflictIndex, 1);
     if (conflict.incoming === null) {
       plan.actions.push(action(path, "delete", null, "take-incoming", null, conflict.local));
@@ -408,5 +414,13 @@ async function rollbackUnlocked(project: string, backupArgument: string): Promis
 }
 
 export async function rollback(project: string, backupArgument: string): Promise<void> {
-  return withUpdateLock(project, () => rollbackUnlocked(project, backupArgument));
+  return withUpdateLock(project, async () => {
+    const { metadata } = await readBackup(project, backupArgument);
+    const currentVersionRaw = await readOptional(join(project, VERSION_FILE));
+    const currentVersion = currentVersionRaw === null ? null : normalizeVersion(currentVersionRaw.toString("utf8"), "当前站点版本");
+    if (currentVersion !== metadata.targetVersion) {
+      throw new Error(`当前安装版本（${currentVersion ?? "未知"}）与备份目标版本（${metadata.targetVersion}）不一致，已阻止跨版本回滚。请先回滚最近的升级备份。`);
+    }
+    await rollbackUnlocked(project, backupArgument);
+  });
 }

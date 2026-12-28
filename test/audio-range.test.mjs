@@ -10,6 +10,8 @@ test("audio range parsing covers bounded, open, and suffix requests", () => {
   assert.deepEqual(parseRange("bytes=-3", 10), { start: 7, end: 9 });
   assert.equal(parseRange("bytes=10-11", 10), null);
   assert.equal(parseRange("bytes=1-2,4-5", 10), null);
+  assert.equal(parseRange("bytes=1-2-3", 10), null);
+  assert.equal(parseRange("bytes=2", 10), null);
 });
 
 test("audio range fallback streams only the requested bytes and cancels upstream", async () => {
@@ -101,4 +103,26 @@ test("invalid audio ranges return 416 without buffering the asset", async () => 
   assert.equal(response.headers.get("Content-Range"), "bytes */10");
   assert.equal(await response.text(), "");
   assert.equal(cancelled, true);
+});
+
+test("missing Content-Length falls back to full response without advertising ranges", async () => {
+  const context = {
+    request: new Request("https://example.test/audio/example.mp3", {
+      headers: { Range: "bytes=0-3" },
+    }),
+    env: {
+      ASSETS: {
+        async fetch() {
+          return new Response("0123456789", {
+            headers: { "Content-Type": "audio/mpeg" },
+          });
+        },
+      },
+    },
+  };
+
+  const response = await onRequest(context);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Accept-Ranges"), null);
+  assert.equal(await response.text(), "0123456789");
 });

@@ -17,6 +17,7 @@ import { musicSession } from "../musicSession.ts";
 import { useMusicSession } from "../useMusicSession.ts";
 import { activeLyricIndex, centerLyricLine, formatMusicTime } from "../musicLyrics.ts";
 import { contentRoute } from "../routes.ts";
+import { parseRoutePath } from "../routeState.ts";
 import { parseMetingLibraryUrl } from "../musicSources.ts";
 import { useResponsiveImage } from "../useResponsiveImage.ts";
 import type { MusicReviewMetadata } from "../types.ts";
@@ -64,7 +65,7 @@ export function MusicStage({ seed }: { seed: MusicReviewMetadata }) {
   const activeLine = activeLyricIndex(state.lyrics, state.time);
   useEffect(() => {
     const key = contentRoute("music", seed);
-    if (window.location.pathname !== key || startedEntry.current === key) return;
+    if (parseRoutePath() !== key || startedEntry.current === key) return;
     startedEntry.current = key;
     const current = musicSession.getSnapshot();
     if (parseMetingLibraryUrl(seed.url) && (current.entry?.section !== seed.section || current.entry?.slug !== seed.slug || current.status === "idle")) void musicSession.load(seed);

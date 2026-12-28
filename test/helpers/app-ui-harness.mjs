@@ -57,7 +57,7 @@ export function themeDistribution() {
     const path = "src/content/posts/" + name;
     return { name, source: path, raw, entry: parsePost(path, raw) };
   });
-  const musicRaw = ["---", 'title: "album note"', 'sourceTitle: "album"', 'section: "albums"', 'date: "2026-09-29"', "---", "音乐笔记。"].join("\n");
+  const musicRaw = ["---", 'title: "album note"', 'sourceTitle: "album"', 'section: "albums"', 'url: "https://music.163.com/album?id=123"', 'date: "2026-09-29"', "---", "音乐笔记。"].join("\n");
   return buildContentDistribution([
     ["post", posts],
     ["poem", []],

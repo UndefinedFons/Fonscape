@@ -34,9 +34,11 @@ const commentSelect = `SELECT c.*, u.nickname, u.role AS user_role,
 
 const COMMENT_PAGE_SIZE = 20;
 const COMMENT_PAGE_MAX = 100000;
+const NOTIFICATION_PAGE_SIZE = 100;
 
 type CountRow = DatabaseRow & { count: number };
-type LocatedCommentRow = CommentRow & { created_at: number };
+type PageRow = DatabaseRow & { page: number };
+type NotificationCursor = { createdAt: number; id: string };
 type ParentCommentRow = DatabaseRow & {
   id: string;
   parent_id?: string | null;
@@ -83,6 +85,26 @@ function normalizeNotificationId(value: unknown): string {
   const id = String(value || "").trim();
   if (!/^[A-Za-z0-9_-]{1,64}$/u.test(id)) throw new ApiError(400, "通知标识无效。", "invalid_notification_id");
   return id;
+}
+
+function parseNotificationCursor(url?: URL): NotificationCursor | null {
+  if (!url) return null;
+  const rawCreatedAt = url.searchParams.get("beforeCreatedAt");
+  const rawId = url.searchParams.get("beforeId");
+  if (rawCreatedAt === null && rawId === null) return null;
+  if (rawCreatedAt === null || rawId === null) {
+    throw new ApiError(400, "通知分页参数无效。", "invalid_notification_cursor");
+  }
+  const normalizedCreatedAt = rawCreatedAt.trim();
+  const normalizedId = rawId.trim();
+  if (!/^\d+$/u.test(normalizedCreatedAt) || !/^[A-Za-z0-9_-]{1,64}$/u.test(normalizedId)) {
+    throw new ApiError(400, "通知分页参数无效。", "invalid_notification_cursor");
+  }
+  const createdAt = Number(normalizedCreatedAt);
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
+    throw new ApiError(400, "通知分页参数无效。", "invalid_notification_cursor");
+  }
+  return { createdAt, id: normalizedId };
 }
 
 function commentMutationMatches(
@@ -133,23 +155,60 @@ export async function listComments(context: RequestContext, url: URL): Promise<R
   await assertTargetExists(db, target);
   const viewer = await currentUser(context);
   const viewerRole = viewer ? publicUser(viewer).role : null;
-  const locatedId = String(url.searchParams.get("comment") || "").trim();
+  const rawLocatedId = String(url.searchParams.get("comment") || "").trim();
+  const locatedId = rawLocatedId && /^[A-Za-z0-9-]{1,64}$/u.test(rawLocatedId) ? rawLocatedId : "";
   const requestedPage = parseCommentPage(url.searchParams.get("page"));
-  let locatedRoot: LocatedCommentRow | null = null;
-  if (locatedId && /^[A-Za-z0-9-]{1,64}$/u.test(locatedId)) {
-    const located = await db.prepare(`${commentSelect} WHERE c.id = ? AND c.content_type = ? AND c.content_slug = ? AND c.status = 'published'
-      AND (c.parent_id IS NULL OR EXISTS (SELECT 1 FROM comments parent WHERE parent.id = c.parent_id AND parent.status = 'published')) LIMIT 1`)
-      .bind(locatedId, target.type, target.slug).first<LocatedCommentRow>();
-    if (located?.parent_id) {
-      locatedRoot = await db.prepare(`${commentSelect} WHERE c.id = ? AND c.content_type = ? AND c.content_slug = ?
-        AND c.status = 'published' AND c.parent_id IS NULL LIMIT 1`)
-        .bind(located.parent_id, target.type, target.slug).first<LocatedCommentRow>();
-    } else if (located) {
-      locatedRoot = located;
-    }
-  }
 
-  const [totalResult, threadResult] = await db.batch([
+  const pageScopeCte = `WITH
+    stats AS (
+      SELECT COUNT(*) AS thread_total,
+        CASE WHEN COUNT(*) <= 0 THEN 1 ELSE ((COUNT(*) - 1) / ?) + 1 END AS total_pages
+      FROM comments c
+      WHERE c.content_type = ? AND c.content_slug = ? AND c.status = 'published' AND c.parent_id IS NULL
+    ),
+    located_root AS (
+      SELECT root.id, root.created_at
+      FROM comments loc
+      JOIN comments root ON root.id = COALESCE(loc.parent_id, loc.id)
+      WHERE ? != ''
+        AND loc.id = ?
+        AND loc.content_type = ? AND loc.content_slug = ? AND loc.status = 'published'
+        AND root.content_type = ? AND root.content_slug = ? AND root.status = 'published'
+        AND root.parent_id IS NULL
+      LIMIT 1
+    ),
+    located_page AS (
+      SELECT ((
+        SELECT COUNT(*) FROM comments newer
+        WHERE newer.content_type = ? AND newer.content_slug = ?
+          AND newer.status = 'published' AND newer.parent_id IS NULL
+          AND (newer.created_at > lr.created_at OR (newer.created_at = lr.created_at AND newer.id > lr.id))
+      ) / ?) + 1 AS page
+      FROM located_root lr
+    ),
+    target_page AS (
+      SELECT MIN(stats.total_pages, COALESCE((SELECT page FROM located_page LIMIT 1), ?)) AS page
+      FROM stats
+    ),
+    paged_roots AS (
+      SELECT c.id
+      FROM comments c
+      WHERE c.content_type = ? AND c.content_slug = ? AND c.status = 'published' AND c.parent_id IS NULL
+      ORDER BY c.created_at DESC, c.id DESC
+      LIMIT ? OFFSET (SELECT (page - 1) * ? FROM target_page)
+    )`;
+  const scopeBindings = [
+    COMMENT_PAGE_SIZE,
+    target.type, target.slug,
+    locatedId, locatedId, target.type, target.slug, target.type, target.slug,
+    target.type, target.slug, COMMENT_PAGE_SIZE,
+    requestedPage,
+    target.type, target.slug, COMMENT_PAGE_SIZE, COMMENT_PAGE_SIZE,
+  ];
+
+  // Execute counts, target page resolution, root page, and replies in one
+  // batch so concurrent writes cannot mix snapshots across the response.
+  const [totalResult, threadResult, pageResult, rootResult, replyResult] = await db.batch([
     db.prepare(`SELECT COUNT(*) AS count FROM comments c
       WHERE c.content_type = ? AND c.content_slug = ? AND c.status = 'published'
         AND (c.parent_id IS NULL OR EXISTS (
@@ -158,34 +217,22 @@ export async function listComments(context: RequestContext, url: URL): Promise<R
     db.prepare(`SELECT COUNT(*) AS count FROM comments c
       WHERE c.content_type = ? AND c.content_slug = ? AND c.status = 'published' AND c.parent_id IS NULL`)
       .bind(target.type, target.slug),
+    db.prepare(`${pageScopeCte} SELECT page FROM target_page`).bind(...scopeBindings),
+    db.prepare(`${pageScopeCte} ${commentSelect}
+      WHERE c.id IN (SELECT id FROM paged_roots)
+      ORDER BY c.created_at DESC, c.id DESC`).bind(...scopeBindings),
+    db.prepare(`${pageScopeCte} ${commentSelect}
+      WHERE c.content_type = ? AND c.content_slug = ?
+        AND c.status = 'published' AND c.parent_id IN (SELECT id FROM paged_roots)
+      ORDER BY c.created_at ASC, c.id ASC`).bind(...scopeBindings, target.type, target.slug),
   ]);
-  const total = Number(totalResult?.results?.[0]?.count || 0);
-  const threadTotal = Number(threadResult?.results?.[0]?.count || 0);
+  const total = Number((totalResult?.results?.[0] as CountRow | undefined)?.count || 0);
+  const threadTotal = Number((threadResult?.results?.[0] as CountRow | undefined)?.count || 0);
   const totalPages = Math.max(1, Math.ceil(threadTotal / COMMENT_PAGE_SIZE));
-  let page = Math.min(requestedPage, totalPages);
-  if (locatedRoot) {
-    const newerRoots = await db.prepare(`SELECT COUNT(*) AS count FROM comments c
-      WHERE c.content_type = ? AND c.content_slug = ? AND c.status = 'published' AND c.parent_id IS NULL
-        AND (c.created_at > ? OR (c.created_at = ? AND c.id > ?))`)
-      .bind(target.type, target.slug, locatedRoot.created_at, locatedRoot.created_at, locatedRoot.id).first<CountRow>();
-    page = Math.min(totalPages, Math.floor(Number(newerRoots?.count || 0) / COMMENT_PAGE_SIZE) + 1);
-  }
-
-  const rootResult = await db.prepare(`${commentSelect} WHERE c.content_type = ? AND c.content_slug = ?
-    AND c.status = 'published' AND c.parent_id IS NULL
-    ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?`)
-    .bind(target.type, target.slug, COMMENT_PAGE_SIZE, (page - 1) * COMMENT_PAGE_SIZE).all<CommentRow>();
-  const rootRows = rootResult.results || [];
-  let replyRows: CommentRow[] = [];
-  if (rootRows.length) {
-    const rootIds = rootRows.map((row) => row.id);
-    const placeholders = rootIds.map(() => "?").join(", ");
-    const replies = await db.prepare(`${commentSelect} WHERE c.content_type = ? AND c.content_slug = ?
-      AND c.status = 'published' AND c.parent_id IN (${placeholders})
-      ORDER BY c.created_at ASC, c.id ASC`)
-      .bind(target.type, target.slug, ...rootIds).all<CommentRow>();
-    replyRows = replies.results || [];
-  }
+  const resolvedPage = Number((pageResult?.results?.[0] as PageRow | undefined)?.page || Math.min(requestedPage, totalPages));
+  const page = Math.max(1, Math.min(totalPages, resolvedPage));
+  const rootRows = (rootResult?.results || []) as CommentRow[];
+  const replyRows = (replyResult?.results || []) as CommentRow[];
   return json({
     comments: [...rootRows, ...replyRows].map((row) => commentRow(row, viewer?.id || null, viewerRole)),
     total,
@@ -288,10 +335,15 @@ export async function myComments(context: RequestContext): Promise<Response> {
   return json({ comments: result.results.map((row) => ({ ...commentRow(row, user.id), contentType: row.content_type, contentSlug: row.content_slug })) });
 }
 
-export async function myReplies(context: RequestContext): Promise<Response> {
+export async function myReplies(context: RequestContext, url?: URL): Promise<Response> {
   const user = await requireUser(context);
   const db = requireDatabase(context.env);
+  const cursor = parseNotificationCursor(url);
   const seenAt = Number(user.notifications_seen_at || user.created_at || 0);
+  const cursorClause = cursor ? "AND (c.created_at < ? OR (c.created_at = ? AND c.id < ?))" : "";
+  const bindings = cursor
+    ? [user.id, user.id, user.id, cursor.createdAt, cursor.createdAt, cursor.id]
+    : [user.id, user.id, user.id];
   const result = await db.prepare(`SELECT c.*, u.nickname, u.role AS user_role,
     ua.user_id AS avatar_user_id, ua.updated_at AS avatar_updated_at,
     target.body AS replied_to_body, target.id AS replied_to_comment_id,
@@ -305,25 +357,34 @@ export async function myReplies(context: RequestContext): Promise<Response> {
       AND (c.parent_id IS NULL OR EXISTS (
         SELECT 1 FROM comments parent WHERE parent.id = c.parent_id AND parent.status = 'published'
       ))
-    ORDER BY c.created_at DESC LIMIT 100`).bind(user.id, user.id, user.id).all<ReplyRow>();
-  const rows = result.results || [];
-  return json({ replies: rows.map((row) => ({
-    id: row.id,
-    body: row.body,
-    createdAt: row.created_at,
-    contentType: row.content_type,
-    contentSlug: row.content_slug,
-    repliedToBody: row.replied_to_body || "",
-    repliedToCommentId: row.replied_to_comment_id || row.parent_id,
-    unread: Number(row.created_at) > seenAt && !row.notification_read_id,
-    author: {
-      id: row.user_id,
-      nickname: row.nickname,
-      role: row.user_role,
-      avatarUrl: versionedAvatarUrl(row.user_id, row.avatar_user_id, row.avatar_updated_at),
-      avatarUpdatedAt: row.avatar_user_id === row.user_id && row.avatar_updated_at ? Number(row.avatar_updated_at) : null,
-    },
-  })) });
+      ${cursorClause}
+    ORDER BY c.created_at DESC, c.id DESC LIMIT ${NOTIFICATION_PAGE_SIZE + 1}`).bind(...bindings).all<ReplyRow>();
+  const allRows = result.results || [];
+  const hasMore = allRows.length > NOTIFICATION_PAGE_SIZE;
+  const rows = hasMore ? allRows.slice(0, NOTIFICATION_PAGE_SIZE) : allRows;
+  const lastRow = rows.at(-1);
+  const nextCursor = hasMore && lastRow ? { createdAt: Number(lastRow.created_at), id: String(lastRow.id) } : null;
+  return json({
+    replies: rows.map((row) => ({
+      id: row.id,
+      body: row.body,
+      createdAt: row.created_at,
+      contentType: row.content_type,
+      contentSlug: row.content_slug,
+      repliedToBody: row.replied_to_body || "",
+      repliedToCommentId: row.replied_to_comment_id || row.parent_id,
+      unread: Number(row.created_at) > seenAt && !row.notification_read_id,
+      author: {
+        id: row.user_id,
+        nickname: row.nickname,
+        role: row.user_role,
+        avatarUrl: versionedAvatarUrl(row.user_id, row.avatar_user_id, row.avatar_updated_at),
+        avatarUpdatedAt: row.avatar_user_id === row.user_id && row.avatar_updated_at ? Number(row.avatar_updated_at) : null,
+      },
+    })),
+    hasMore,
+    nextCursor,
+  });
 }
 
 export async function markReplyNotificationRead(context: RequestContext, commentId: string): Promise<Response> {
@@ -340,10 +401,15 @@ export async function markReplyNotificationRead(context: RequestContext, comment
   return json({ ok: true });
 }
 
-export async function adminReceivedComments(context: RequestContext): Promise<Response> {
+export async function adminReceivedComments(context: RequestContext, url?: URL): Promise<Response> {
   const admin = await requireAdmin(context);
   const db = requireDatabase(context.env);
+  const cursor = parseNotificationCursor(url);
   const seenAt = Number(admin.admin_comments_seen_at || admin.created_at || 0);
+  const cursorClause = cursor ? "AND (c.created_at < ? OR (c.created_at = ? AND c.id < ?))" : "";
+  const bindings = cursor
+    ? [admin.id, admin.id, cursor.createdAt, cursor.createdAt, cursor.id]
+    : [admin.id, admin.id];
   const result = await db.prepare(`SELECT c.*, u.nickname, u.role AS user_role,
     ua.user_id AS avatar_user_id, ua.updated_at AS avatar_updated_at,
     reply.nickname AS reply_to_nickname,
@@ -354,15 +420,24 @@ export async function adminReceivedComments(context: RequestContext): Promise<Re
     LEFT JOIN users reply ON reply.id = c.reply_to_user_id
     LEFT JOIN comment_notification_reads notification_read ON notification_read.user_id = ? AND notification_read.comment_id = c.id
     WHERE c.user_id != ? AND c.parent_id IS NULL AND c.status = 'published'
-    ORDER BY c.created_at DESC LIMIT 100`).bind(admin.id, admin.id).all<CommentRow>();
-  const rows = result.results || [];
-  return json({ comments: rows.map((row) => ({
-    ...commentRow(row, admin.id, "admin"),
-    contentType: row.content_type,
-    contentSlug: row.content_slug,
-    contentTitle: "",
-    unread: Number(row.created_at) > seenAt && !row.notification_read_id,
-  })) });
+      ${cursorClause}
+    ORDER BY c.created_at DESC, c.id DESC LIMIT ${NOTIFICATION_PAGE_SIZE + 1}`).bind(...bindings).all<CommentRow>();
+  const allRows = result.results || [];
+  const hasMore = allRows.length > NOTIFICATION_PAGE_SIZE;
+  const rows = hasMore ? allRows.slice(0, NOTIFICATION_PAGE_SIZE) : allRows;
+  const lastRow = rows.at(-1);
+  const nextCursor = hasMore && lastRow ? { createdAt: Number(lastRow.created_at), id: String(lastRow.id) } : null;
+  return json({
+    comments: rows.map((row) => ({
+      ...commentRow(row, admin.id, "admin"),
+      contentType: row.content_type,
+      contentSlug: row.content_slug,
+      contentTitle: "",
+      unread: Number(row.created_at) > seenAt && !row.notification_read_id,
+    })),
+    hasMore,
+    nextCursor,
+  });
 }
 
 export async function markAdminCommentRead(context: RequestContext, commentId: string): Promise<Response> {

@@ -259,6 +259,10 @@ test("retired backend routes are unavailable even to an administrator", async ()
     { method: "POST", path: ["articles", "example", "view"] },
     { method: "PATCH", path: ["me", "notifications"] },
     { method: "PATCH", path: ["me", "admin-comments"] },
+    { method: "DELETE", path: ["comments", "comment-1", "extra"] },
+    { method: "GET", path: ["auth", "session", "extra"] },
+    { method: "GET", path: ["me", "replies", "extra"] },
+    { method: "GET", path: ["avatar", "member-1", "extra"] },
   ];
 
   for (const { method, path } of routes) {

@@ -42,19 +42,19 @@ async function handle(context: RequestContext): Promise<Response> {
   if (method === "OPTIONS") return new Response(null, { status: 204 });
   if (method === "GET" && parts[0] === "admin" && parts[1] === "setup" && parts.length === 2) return adminSetupStatus(context);
   if (method === "POST" && parts[0] === "admin" && parts[1] === "setup" && parts.length === 2) return setupAdmin(context);
-  if (method === "GET" && parts[0] === "auth" && parts[1] === "session") return session(context);
-  if (method === "POST" && parts[0] === "auth" && parts[1] === "register") return register(context);
-  if (method === "POST" && parts[0] === "auth" && parts[1] === "login") return login(context);
-  if (method === "POST" && parts[0] === "auth" && parts[1] === "logout") return logout(context);
+  if (method === "GET" && parts[0] === "auth" && parts[1] === "session" && parts.length === 2) return session(context);
+  if (method === "POST" && parts[0] === "auth" && parts[1] === "register" && parts.length === 2) return register(context);
+  if (method === "POST" && parts[0] === "auth" && parts[1] === "login" && parts.length === 2) return login(context);
+  if (method === "POST" && parts[0] === "auth" && parts[1] === "logout" && parts.length === 2) return logout(context);
   if (method === "PATCH" && parts[0] === "me" && parts.length === 1) return updateMe(context);
-  if (method === "POST" && parts[0] === "me" && parts[1] === "avatar") return uploadAvatar(context);
-  if (method === "GET" && parts[0] === "me" && parts[1] === "comments") return myComments(context);
-  if (method === "GET" && parts[0] === "me" && parts[1] === "replies") return myReplies(context);
+  if (method === "POST" && parts[0] === "me" && parts[1] === "avatar" && parts.length === 2) return uploadAvatar(context);
+  if (method === "GET" && parts[0] === "me" && parts[1] === "comments" && parts.length === 2) return myComments(context);
+  if (method === "GET" && parts[0] === "me" && parts[1] === "replies" && parts.length === 2) return myReplies(context, url);
   if (method === "PATCH" && parts[0] === "me" && parts[1] === "notifications" && parts.length === 3) return markReplyNotificationRead(context, parts[2]);
-  if (method === "GET" && parts[0] === "me" && parts[1] === "admin-comments") return adminReceivedComments(context);
+  if (method === "GET" && parts[0] === "me" && parts[1] === "admin-comments" && parts.length === 2) return adminReceivedComments(context, url);
   if (method === "PATCH" && parts[0] === "me" && parts[1] === "admin-comments" && parts.length === 3) return markAdminCommentRead(context, parts[2]);
   if (method === "GET" && parts[0] === "profile" && parts[1] && parts.length === 2) return profile(context, parts[1]);
-  if ((method === "GET" || method === "HEAD") && parts[0] === "avatar" && parts[1]) return avatar(context, parts[1]);
+  if ((method === "GET" || method === "HEAD") && parts[0] === "avatar" && parts[1] && parts.length === 2) return avatar(context, parts[1]);
   if (method === "GET" && parts[0] === "content" && parts[1] === "stats" && parts.length === 2) return contentStats(context, url);
   if (method === "POST" && parts[0] === "content" && parts[1] === "view" && parts.length === 2) return recordContentView(context);
   if (method === "GET" && parts[0] === "site" && parts[1] === "runtime" && parts.length === 2) return siteRuntime(context);
@@ -65,7 +65,7 @@ async function handle(context: RequestContext): Promise<Response> {
   if ((method === "GET" || method === "HEAD") && parts[0] === "music" && parts[1] === "audio" && parts.length === 2) return musicAudio(context, url);
   if (method === "GET" && parts[0] === "comments" && parts.length === 1) return listComments(context, url);
   if (method === "POST" && parts[0] === "comments" && parts.length === 1) return createComment(context);
-  if (method === "DELETE" && parts[0] === "comments" && parts[1]) return deleteComment(context, parts[1]);
+  if (method === "DELETE" && parts[0] === "comments" && parts[1] && parts.length === 2) return deleteComment(context, parts[1]);
   throw new ApiError(404, "接口不存在。", "not_found");
 }
 

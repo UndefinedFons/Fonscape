@@ -7,21 +7,22 @@ interface AudioRequestContext extends RequestContext {
 }
 
 export function parseRange(value: string | null, size: number): { start: number; end: number } | null {
-  if (!value?.startsWith("bytes=") || value.includes(",")) return null;
-  const [startText, endText] = value.slice(6).split("-");
-  if (!startText && !endText) return null;
+  if (!value) return null;
+  const match = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/u.exec(value);
+  if (!match) return null;
+  const [, startText, endText, suffixText] = match;
 
-  let start;
-  let end;
-  if (!startText) {
-    const suffixLength = Number(endText);
-    if (!Number.isInteger(suffixLength) || suffixLength <= 0) return null;
+  let start: number;
+  let end: number;
+  if (suffixText !== undefined) {
+    const suffixLength = Number(suffixText);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return null;
     start = Math.max(0, size - suffixLength);
     end = size - 1;
   } else {
     start = Number(startText);
     end = endText ? Number(endText) : size - 1;
-    if (!Number.isInteger(start) || !Number.isInteger(end)) return null;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
   }
 
   if (start < 0 || start >= size || end < start) return null;
@@ -93,7 +94,8 @@ export async function onRequest(context: AudioRequestContext): Promise<Response>
     return new Response(assetResponse.body, { status: 206, headers });
   }
 
-  const size = Number(headers.get("Content-Length"));
+  const rawLength = headers.get("Content-Length")?.trim() ?? "";
+  const size = /^\d+$/u.test(rawLength) ? Number(rawLength) : NaN;
   if (!Number.isSafeInteger(size) || size < 0 || !assetResponse.body) {
     return new Response(assetResponse.body, {
       status: assetResponse.status,

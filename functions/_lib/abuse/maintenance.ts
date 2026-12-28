@@ -8,14 +8,19 @@ import {
 
 import type { Database, RequestContext } from "../../types.ts";
 
-export async function cleanupRuntimeData(db: Database, now = Date.now()): Promise<{ expiredSessions: number; staleRateLimits: number }> {
-  const [sessions, rateLimits] = await db.batch([
+export async function cleanupRuntimeData(
+  db: Database,
+  now = Date.now(),
+): Promise<{ expiredSessions: number; staleRateLimits: number; staleCommentMutations: number }> {
+  const [sessions, rateLimits, commentMutations] = await db.batch([
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM rate_limits WHERE updated_at < ?").bind(now - 8 * DAY),
+    db.prepare("DELETE FROM comment_mutations WHERE status = 'completed' AND updated_at < ?").bind(now - 30 * DAY),
   ]);
   return {
     expiredSessions: Number(sessions.meta?.changes || 0),
     staleRateLimits: Number(rateLimits.meta?.changes || 0),
+    staleCommentMutations: Number(commentMutations.meta?.changes || 0),
   };
 }
 

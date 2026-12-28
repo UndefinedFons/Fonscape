@@ -9,6 +9,7 @@ import { parseContentDate } from "./date.ts";
 export { parseContentDate, sortNewestFirst } from "./date.ts";
 
 const SLUG_SEGMENT_PATTERN = /^[a-z0-9][a-z0-9_-]*$/u;
+const RESERVED_POST_SLUGS = new Set(["site-about", "site-friends"]);
 
 function isValidContentSlug(value: unknown): value is string {
   return typeof value === "string"
@@ -152,7 +153,11 @@ export function parsePost(path: string, source: string, options: ParserOptions =
     ...(options.includeContent === false ? {} : { content }),
   };
   requireFields(post, ["title", "category", "date"], path);
-  return validateCommonEntry((post) as Post | PostMetadata, path);
+  const validated = validateCommonEntry((post) as Post | PostMetadata, path);
+  if (RESERVED_POST_SLUGS.has(validated.slug)) {
+    throw new Error(`${path} 的 slug 不能使用系统保留地址：${validated.slug}。`);
+  }
+  return validated;
 }
 
 export function parsePoem(path: string, source: string, options: { includeContent: false }): PoemMetadata;
@@ -212,7 +217,11 @@ export function parseMusicReview(path: string, source: string, options: ParserOp
     ...(options.includeContent === false ? {} : { content }),
   };
   requireFields(review, ["date"], path);
-  return validateCommonEntry((review) as MusicReview | MusicReviewMetadata, path);
+  const validated = validateCommonEntry((review) as MusicReview | MusicReviewMetadata, path);
+  if (`${validated.section}/${validated.slug}`.length > 120) {
+    throw new Error(`${path} 的完整音乐地址（${validated.section}/${validated.slug}）超过 120 个字符上限。`);
+  }
+  return validated;
 }
 
 export function parsePostMetadata(path: string, source: string): PostMetadata {

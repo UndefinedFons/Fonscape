@@ -42,7 +42,7 @@ export function MusicRecord({ entry, eager = false, order = 0 }: { entry: MusicR
       {playing && state.lyrics.length > 0 && <div className="music-record-lyric" ref={lyricScroll} aria-label="同步歌词">{state.lyrics.map((line, index) => <p key={`${line.time}-${index}`} data-line={index} className={index === activeLine ? "is-current" : ""}><span>{line.text}</span>{line.translation && <small>{line.translation}</small>}</p>)}</div>}
       <span className="music-record-kind">{getMusicSectionLabel(entry.section)}</span>{entry.featured && <span className="music-record-pinned"><PushPin size={12} weight="fill" />置顶</span>}<div className="music-record-copy" key={track?.id || "collection"}><h3>{track?.title || entry.sourceTitle}</h3><p>{track?.artist || entry.sourceMeta || ""}</p></div>
     </a>
-    <button aria-label={`${playing ? "暂停" : "播放"} ${entry.sourceTitle}`} aria-pressed={playing} aria-busy={loading} onClick={toggle}><span className={`music-control-icon${loading ? " is-loading" : ""}`} key={loading ? "loading" : String(playing)}>{loading ? <SpinnerGap size={20} /> : playing ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}</span></button>
+    {parseMetingLibraryUrl(entry.url) && <button aria-label={`${playing ? "暂停" : "播放"} ${entry.sourceTitle}`} aria-pressed={playing} aria-busy={loading} onClick={toggle}><span className={`music-control-icon${loading ? " is-loading" : ""}`} key={loading ? "loading" : String(playing)}>{loading ? <SpinnerGap size={20} /> : playing ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}</span></button>}
     {playing && <div className="music-record-progress" aria-hidden="true"><span style={{ transform: `scaleX(${progress / 100})` }} /></div>}
   </article>;
 }

@@ -126,7 +126,8 @@ export function CommentComposer({ targetType, slug, parent, onCancel, onCreated 
     setBusy(true);
     setError("");
     try {
-      const normalizedBody = body.trim();
+      const submittedBody = body;
+      const normalizedBody = submittedBody.trim();
       const fingerprint = JSON.stringify([targetType, slug, parent?.id || null, normalizedBody]);
       if (pendingSubmission.current?.fingerprint !== fingerprint) {
         pendingSubmission.current = { fingerprint, id: crypto.randomUUID() };
@@ -138,7 +139,7 @@ export function CommentComposer({ targetType, slug, parent, onCancel, onCreated 
           body: {
             type: targetType,
             slug,
-            body,
+            body: submittedBody,
             parentId: parent?.id || null,
             clientMutationId,
           },
@@ -146,8 +147,11 @@ export function CommentComposer({ targetType, slug, parent, onCancel, onCreated 
       );
       invalidateAccountData();
       pendingSubmission.current = null;
-      setBody("");
-      requestAnimationFrame(() => resizeComposer(composerField.current, true));
+      setBody((current) => {
+        if (current !== submittedBody) return current;
+        requestAnimationFrame(() => resizeComposer(composerField.current, true));
+        return "";
+      });
       // The comment is already persisted once POST succeeds. Follow-up page
       // loading and locating are best-effort so they cannot turn that success
       // into a composer error.
