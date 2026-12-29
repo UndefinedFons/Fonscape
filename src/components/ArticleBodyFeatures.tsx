@@ -30,7 +30,7 @@ const ALERT_ICONS: Record<AlertType, PhosphorIcon> = {
 const MAX_MERMAID_SOURCE_LENGTH = 12000;
 const MAX_MERMAID_SVG_CACHE = 32;
 const MIN_LIGHTBOX_SCALE = 0.3;
-const MIN_FIT_SCALE = 0.08;
+const MIN_FIT_SCALE = 0.01;
 const MAX_LIGHTBOX_SCALE = 4;
 const WIDE_MERMAID_THRESHOLD = 750;
 const INLINE_VIEWBOX_PADDING = 12;
@@ -608,7 +608,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
 
   const handleDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement | null)?.closest?.("a")) return;
-    const isNearFit = Math.abs(viewRef.current.scale - fitView.scale) < 0.08;
+    const isNearFit = Math.abs(viewRef.current.scale - fitView.scale) <= Math.max(0.01, fitView.scale * 0.15);
     if (isNearFit) {
       const targetScale = fitView.scale < 0.75 ? 1 : clamp(fitView.scale * 1.6, 1.25, 2.2);
       zoomAt(targetScale, event.clientX, event.clientY, true);
@@ -655,7 +655,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
         </div>
         <footer className="mermaid-lightbox-footer">
           <div className="mermaid-lightbox-toolbar" role="toolbar" aria-label="图表缩放控制">
-            <button type="button" onClick={() => zoomAt(viewRef.current.scale / 1.25, undefined, undefined, true)} disabled={view.scale <= minScale + 0.01} aria-label="缩小">
+            <button type="button" onClick={() => zoomAt(viewRef.current.scale / 1.25, undefined, undefined, true)} disabled={view.scale <= minScale + Math.min(0.01, minScale * 0.05)} aria-label="缩小">
               <Minus size={15} weight="bold" aria-hidden="true" />
             </button>
             <button
