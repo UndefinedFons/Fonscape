@@ -442,26 +442,35 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
   }, [cancelViewTransition, clampView, computeFitView, triggerViewTransition]);
 
   const zoomAt = useCallback((nextScaleRaw: number, clientX?: number, clientY?: number, animate = false) => {
-    isFittedRef.current = false;
     const nextScale = clamp(nextScaleRaw, minScaleRef.current, MAX_LIGHTBOX_SCALE);
     const viewport = viewportRef.current;
     const current = viewRef.current;
-    if (animate) triggerViewTransition();
-    else cancelViewTransition();
+    let nextView: { scale: number; x: number; y: number };
     if (!viewport || clientX === undefined || clientY === undefined) {
       const ratio = current.scale > 0 ? nextScale / current.scale : 1;
-      setView(clampView({ scale: nextScale, x: current.x * ratio, y: current.y * ratio }));
+      nextView = clampView({ scale: nextScale, x: current.x * ratio, y: current.y * ratio });
+    } else {
+      const rect = viewport.getBoundingClientRect();
+      const ox = clientX - (rect.left + rect.width / 2);
+      const oy = clientY - (rect.top + rect.height / 2);
+      const ratio = current.scale > 0 ? nextScale / current.scale : 1;
+      nextView = clampView({
+        scale: nextScale,
+        x: ox - (ox - current.x) * ratio,
+        y: oy - (oy - current.y) * ratio,
+      });
+    }
+    if (
+      Math.abs(nextView.scale - current.scale) <= 1e-6
+      && Math.abs(nextView.x - current.x) <= 0.5
+      && Math.abs(nextView.y - current.y) <= 0.5
+    ) {
       return;
     }
-    const rect = viewport.getBoundingClientRect();
-    const ox = clientX - (rect.left + rect.width / 2);
-    const oy = clientY - (rect.top + rect.height / 2);
-    const ratio = current.scale > 0 ? nextScale / current.scale : 1;
-    setView(clampView({
-      scale: nextScale,
-      x: ox - (ox - current.x) * ratio,
-      y: oy - (oy - current.y) * ratio,
-    }));
+    isFittedRef.current = false;
+    if (animate) triggerViewTransition();
+    else cancelViewTransition();
+    setView(nextView);
   }, [cancelViewTransition, clampView, triggerViewTransition]);
 
   const requestClose = useCallback(() => {
@@ -583,12 +592,19 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
       const ox = pinch.mx - (rect.left + rect.width / 2);
       const oy = pinch.my - (rect.top + rect.height / 2);
       const ratio = pinch.scale > 0 ? nextScale / pinch.scale : 1;
-      isFittedRef.current = false;
-      setView(clampView({
+      const clamped = clampView({
         scale: nextScale,
         x: ox - (ox - pinch.tx) * ratio + (mx - pinch.mx),
         y: oy - (oy - pinch.ty) * ratio + (my - pinch.my),
-      }));
+      });
+      if (
+        Math.abs(clamped.scale - viewRef.current.scale) > 1e-6
+        || Math.abs(clamped.x - viewRef.current.x) > 0.5
+        || Math.abs(clamped.y - viewRef.current.y) > 0.5
+      ) {
+        isFittedRef.current = false;
+      }
+      setView(clamped);
     } else if (pointersRef.current.size === 1 && dragRef.current) {
       const drag = dragRef.current;
       const rawX = drag.tx + (event.clientX - drag.x);

@@ -76,12 +76,32 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
 function isValidCollectionEntry(type: string, entry: unknown): boolean {
   if (!isPlainRecord(entry) || !isNonEmptyString(entry.slug)) return false;
-  if (type === "poem") return typeof entry.title === "string" && Array.isArray(entry.previewLines);
-  if (type === "music") return isNonEmptyString(entry.section);
-  if (type === "post") return typeof entry.title === "string";
-  return entry.title === undefined || typeof entry.title === "string";
+  if (type === "poem") return typeof entry.title === "string" && isStringArray(entry.previewLines) && isOptionalString(entry.date);
+  if (type === "music") {
+    return isNonEmptyString(entry.section)
+      && isOptionalString(entry.title)
+      && isOptionalString(entry.sourceTitle)
+      && isOptionalString(entry.date);
+  }
+  if (type === "post") {
+    return typeof entry.title === "string"
+      && isOptionalString(entry.category)
+      && isOptionalString(entry.excerpt)
+      && isOptionalString(entry.date)
+      && (entry.tags === undefined || isStringArray(entry.tags))
+      && (entry.series === undefined || entry.series === null || typeof entry.series === "string");
+  }
+  return isOptionalString(entry.title);
 }
 
 function isValidIndexEntry(entry: unknown): boolean {

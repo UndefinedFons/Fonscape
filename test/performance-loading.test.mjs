@@ -143,7 +143,7 @@ test("failed content entry requests stay cached until explicit reset and disting
     if (mode === "404") return new Response("Not Found", { status: 404 });
     if (mode === "html") return new Response("<!doctype html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
     if (mode === "503") return new Response("Unavailable", { status: 503 });
-    if (mode === "malformed-poem") return Response.json([{}]);
+    if (mode === "malformed-poem") return Response.json([{ slug: "bad", title: "坏", previewLines: [{ text: "obj" }] }]);
     if (mode === "valid-poem") return Response.json([{ slug: "spring", title: "春", date: "2026-09-06", previewLines: ["一行"], lineCount: 1 }]);
     return Response.json({
       key: "transient-503",
@@ -183,7 +183,7 @@ test("failed content entry requests stay cached until explicit reset and disting
     const recovered = await loadContentEntry("post", "transient-503");
     assert.equal(recovered.title, "恢复");
 
-    // Malformed collection items must reject rather than poison cache.
+    // Malformed collection items (including nested non-string previewLines) must reject rather than poison cache.
     contentManifest.collections.poem = { ...previousPoemDescriptor, pageChunkCount: 1 };
     mode = "malformed-poem";
     const badPoem = await loadCollectionPageChunk("poem", 0).catch((error) => error);
@@ -194,7 +194,8 @@ test("failed content entry requests stay cached until explicit reset and disting
     const poems = await loadCollectionPageChunk("poem", 0);
     assert.equal(poems[0].slug, "spring");
   } finally {
-    contentManifest.collections.poem = previousPoemDescriptor;
+    if (previousPoemDescriptor === undefined) delete contentManifest.collections.poem;
+    else contentManifest.collections.poem = previousPoemDescriptor;
     clearFailedContentRequests();
     globalThis.fetch = originalFetch;
   }

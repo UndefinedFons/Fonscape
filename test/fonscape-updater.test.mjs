@@ -292,14 +292,16 @@ test("manual rollback refuses to overwrite post-upgrade edits unless forced with
 
   // Permission-only post-upgrade edit must also be protected and restored cleanly under --force.
   const modeSite = await createUpdaterFixture(context);
+  const appPath = join(modeSite.project, "src/App.jsx");
+  const originalMode = (await stat(appPath)).mode & 0o777;
+  const editedMode = originalMode === 0o755 ? 0o644 : 0o755;
   await modeSite.update(["--apply"]);
   const modeBackup = await modeSite.latestBackup();
-  const appPath = join(modeSite.project, "src/App.jsx");
-  await chmod(appPath, 0o755);
+  await chmod(appPath, editedMode);
   await assert.rejects(modeSite.rollback(modeBackup), /权限变更[\s\S]*src\/App\.jsx/u);
-  assert.equal((await stat(appPath)).mode & 0o777, 0o755);
+  assert.equal((await stat(appPath)).mode & 0o777, editedMode);
   await modeSite.rollback(modeBackup, ["--force"]);
-  assert.equal((await stat(appPath)).mode & 0o777, 0o644);
+  assert.equal((await stat(appPath)).mode & 0o777, originalMode);
 
   // Legacy backup without afterHash/afterMode is unverifiable and requires --force + snapshot.
   const legacySite = await createUpdaterFixture(context);

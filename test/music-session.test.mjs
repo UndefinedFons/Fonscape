@@ -240,11 +240,13 @@ test("source retry respects pause intent, avoids interrupting article audio, and
 test("deferred pause event after article audio preemption cannot let music retry steal focus", async () => {
   const previousAudio = globalThis.Audio;
   const previousFetch = globalThis.fetch;
-  const timers = [];
+  const pendingPauses = [];
+  let deferPause = true;
   class DeferredPauseAudio extends AudioFixture {
     pause() {
       this.paused = true;
-      timers.push(setTimeout(() => this.emit("pause"), 20));
+      if (deferPause) pendingPauses.push(() => this.emit("pause"));
+      else this.emit("pause");
     }
   }
   globalThis.Audio = DeferredPauseAudio;
@@ -262,8 +264,12 @@ test("deferred pause event after article audio preemption cannot let music retry
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(articleAudio.paused, false, "article accompaniment must retain ownership");
     assert.equal(session.getSnapshot().playing, false);
+    while (pendingPauses.length) pendingPauses.shift()();
+    assert.equal(articleAudio.paused, false);
+    assert.equal(session.getSnapshot().playing, false);
   } finally {
-    timers.forEach((timer) => clearTimeout(timer));
+    deferPause = false;
+    pendingPauses.length = 0;
     session.stop();
     stopArticleAudio();
     globalThis.Audio = previousAudio;
