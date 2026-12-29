@@ -122,7 +122,7 @@ export function sanitizeMermaidSvg(svg: unknown): string {
     root.setAttribute("width", String(viewBox[2]));
     root.setAttribute("height", String(viewBox[3]));
     root.style.width = `${viewBox[2]}px`;
-    root.style.maxWidth = "none";
+    root.style.maxWidth = "100%";
     root.style.height = "auto";
   }
   return createDOMPurify(window).sanitize(root, {

@@ -50,7 +50,7 @@ date: "2026-10-11"
 test("Mermaid SVG sanitizer strips executable markup and disguised protocols while preserving safe styles", () => {
   const { dom, restore } = installJsdom("");
   try {
-    const dirty = sanitizeMermaidSvg(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    const dirty = sanitizeMermaidSvg(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 420">
       <script>alert(1)</script><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">
         <span ONCLICK="alert(1)">label</span><img src="x" ONERROR="alert(1)"/>
         <iframe src="javascript:alert(1)"></iframe><input autofocus=""/>
@@ -67,6 +67,9 @@ test("Mermaid SVG sanitizer strips executable markup and disguised protocols whi
     </svg>`);
     const container = dom.window.document.createElement("div");
     container.innerHTML = dirty;
+    const svgStyle = container.querySelector("svg").getAttribute("style") || "";
+    assert.match(svgStyle, /max-width:\s*100%/u);
+    assert.doesNotMatch(svgStyle, /max-width:\s*none/u);
     assert.equal(container.querySelector("script, iframe, img, input, [onclick], [onerror]"), null);
     assert.equal(container.querySelector("rect").hasAttribute("onload"), false);
     assert.deepEqual([...container.querySelectorAll("a")].map((link) => link.getAttribute("href")), [null, null, null, "#node"]);
