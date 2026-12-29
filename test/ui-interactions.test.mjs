@@ -12,13 +12,16 @@ import { containModalFocus } from "../src/useModalFocus.ts";
 import { createTestViteServer, installJsdom, patchGlobals } from "./helpers/vite-dom.mjs";
 
 let server;
+let configServer;
+let activeConfigOverrides = {};
 
 test.before(async () => {
   server = await createTestViteServer();
+  configServer = await createTestViteServer({ plugins: [profileCopyFixturePlugin()] });
 });
 
 test.after(async () => {
-  await server?.close();
+  await Promise.all([server?.close(), configServer?.close()]);
 });
 
 test("page scroll lock preserves position and releases only after the final owner", () => {
@@ -255,14 +258,14 @@ test("profile layout keeps a generous comparable-height range before becoming st
 
 const siteConfigPath = fileURLToPath(new URL("../fonscape.config.js", import.meta.url));
 
-function profileCopyFixturePlugin(overrides = {}) {
+function profileCopyFixturePlugin() {
   return {
     name: "profile-about-config-fixture",
     transform(code, id) {
       if (id !== siteConfigPath) return null;
       const exportStatement = "export default siteConfig;";
       if (!code.includes(exportStatement)) throw new Error("Unable to apply the config test fixture.");
-      const patch = JSON.stringify({ showCommunity: false, ...overrides });
+      const patch = JSON.stringify({ showCommunity: false, ...activeConfigOverrides });
       return code.replace(
         exportStatement,
         `const __fixture = ${patch};\nexport default { ...siteConfig, ...__fixture, author: { ...siteConfig.author, ...__fixture.author }, about: { ...siteConfig.about, ...__fixture.about } };`,
@@ -272,14 +275,11 @@ function profileCopyFixturePlugin(overrides = {}) {
 }
 
 async function renderWithConfig(modulePath, exportName, props, overrides) {
-  const fixtureServer = await createTestViteServer({ plugins: [profileCopyFixturePlugin(overrides)] });
-  try {
-    const mod = await fixtureServer.ssrLoadModule(modulePath);
-    const markup = renderToStaticMarkup(createElement(mod[exportName], props));
-    return new JSDOM(markup).window.document;
-  } finally {
-    await fixtureServer.close();
-  }
+  activeConfigOverrides = overrides;
+  configServer.moduleGraph.invalidateAll();
+  const mod = await configServer.ssrLoadModule(modulePath);
+  const markup = renderToStaticMarkup(createElement(mod[exportName], props));
+  return new JSDOM(markup).window.document;
 }
 
 test("about page omits empty optional copy and adapts eyebrow-only header class", async () => {

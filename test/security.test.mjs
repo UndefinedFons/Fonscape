@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createClient } from "@libsql/client";
 import {
   cleanupRuntimeData,
   clientSubjects,
@@ -18,7 +17,6 @@ import {
   rateLimitSecret,
   reconcileRuntimeCounters,
 } from "../functions/_lib/abuse.ts";
-import { createTursoD1Database } from "../server/turso-d1.ts";
 import {
   ApiError,
   commentRow,
@@ -28,6 +26,26 @@ import {
   readJson,
   readLimitedBody,
 } from "../functions/_lib/community.ts";
+import { migratedDatabase, seedUser } from "./helpers/runtime-database.mjs";
+
+function securityContext(db, ip, env = {}) {
+  return {
+    request: new Request("https://example.com/api/test", {
+      headers: { "CF-Connecting-IP": ip },
+    }),
+    env: { DB: db, ...env },
+    data: {},
+  };
+}
+
+async function assertRateLimited(action) {
+  await assert.rejects(action, (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 429);
+    assert.equal(error.code, "rate_limited");
+    return true;
+  });
+}
 
 test("network scopes group IPv4 by /24 and IPv6 by /64", () => {
   assert.equal(networkPrefix("203.0.113.42"), "203.0.113.0/24");
@@ -53,74 +71,55 @@ test("limit configuration rejects configured values outside its strict bounds", 
   assert.throws(() => limitFromEnv({ LIMIT: "1001" }, "LIMIT", 5), (error) => error instanceof ApiError && error.code === "rate_limit_invalid");
 });
 
-test("specific abuse limits are consumed before shared global capacity", async () => {
-  async function consumedLimits(action) {
-    const limits = [];
-    const db = {
-      prepare(sql) {
-        let values = [];
-        const statement = {
-          bind(...next) {
-            values = next;
-            return statement;
-          },
-          async run() {
-            if (sql.includes("SET rate_limit_secret")) {
-              return { meta: { changes: 1 }, results: [{ rate_limit_secret: "a".repeat(64) }] };
-            }
-            limits.push(values.at(-1));
-            return { meta: { changes: 1 }, results: [{ window_started_at: Date.now(), count: 1 }] };
-          },
-        };
-        return statement;
-      },
-    };
-    const context = {
-      request: new Request("https://example.com/api/test", {
-        headers: { "CF-Connecting-IP": "203.0.113.9" },
-      }),
-      env: { DB: db },
-    };
-    await action(context);
-    return limits;
-  }
+test("scoped abuse limits isolate subjects before global capacity and admins bypass member throttles", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const admin = { id: "admin-1", role: "admin" };
+    const member = { id: "member-1", role: "member" };
+    const adminEnv = { COMMENT_USER_10M: "1", AVATAR_USER_DAILY: "1", PROFILE_USER_HOURLY: "1" };
 
-  assert.deepEqual(await consumedLimits(protectRegistration), [3, 20, 100]);
-  assert.deepEqual(await consumedLimits(protectAdminBootstrap), [5, 20]);
-  assert.deepEqual(await consumedLimits((context) => protectLogin(context, "reader")), [10, 30, 500, 5000]);
-  assert.deepEqual(await consumedLimits((context) => protectComment(
-    context,
-    { id: "member-1", role: "member" },
-  )), [8, 60, 20, 500, 5000]);
-  assert.deepEqual(await consumedLimits((context) => protectComment(
-    context,
-    { id: "admin-1", role: "admin" },
-  )), []);
-  assert.deepEqual(await consumedLimits((context) => protectAvatar(
-    context,
-    { id: "member-1" },
-  )), [8, 30, 500]);
-  assert.deepEqual(await consumedLimits((context) => protectProfileUpdate(
-    context,
-    { id: "member-1" },
-  )), [20]);
-  assert.deepEqual(await consumedLimits((context) => protectAvatar(
-    context,
-    { id: "admin-1", role: "admin" },
-  )), []);
-  assert.deepEqual(await consumedLimits((context) => protectProfileUpdate(
-    context,
-    { id: "admin-1", role: "admin" },
-  )), []);
-  assert.deepEqual(await consumedLimits(protectContentView), [10000]);
+    await protectComment(securityContext(db, "203.0.113.9", adminEnv), admin);
+    await protectComment(securityContext(db, "203.0.113.9", adminEnv), admin);
+    await protectAvatar(securityContext(db, "203.0.113.9", adminEnv), admin);
+    await protectAvatar(securityContext(db, "203.0.113.9", adminEnv), admin);
+    await protectProfileUpdate(securityContext(db, "203.0.113.9", adminEnv), admin);
+    await protectProfileUpdate(securityContext(db, "203.0.113.9", adminEnv), admin);
+    assert.equal(Number((await client.execute("SELECT COUNT(*) AS count FROM rate_limits")).rows[0].count), 0);
+
+    await protectComment(securityContext(db, "203.0.113.9", adminEnv), member);
+    await assertRateLimited(() => protectComment(securityContext(db, "203.0.113.9", adminEnv), member));
+    await protectAvatar(securityContext(db, "203.0.113.9", adminEnv), member);
+    await assertRateLimited(() => protectAvatar(securityContext(db, "203.0.113.9", adminEnv), member));
+    await protectProfileUpdate(securityContext(db, "203.0.113.9", adminEnv), member);
+    await assertRateLimited(() => protectProfileUpdate(securityContext(db, "203.0.113.9", adminEnv), member));
+
+    const registerEnv = { REGISTER_IP_DAILY: "1", REGISTER_NETWORK_DAILY: "2", REGISTER_GLOBAL_DAILY: "2" };
+    await protectRegistration(securityContext(db, "203.0.113.10", registerEnv));
+    await assertRateLimited(() => protectRegistration(securityContext(db, "203.0.113.10", registerEnv)));
+    await protectRegistration(securityContext(db, "198.51.100.10", registerEnv));
+
+    const loginEnv = { LOGIN_ACCOUNT_15M: "1", LOGIN_IP_15M: "2", LOGIN_GLOBAL_15M: "2", LOGIN_GLOBAL_DAILY: "2" };
+    await protectLogin(securityContext(db, "203.0.113.11", loginEnv), "reader");
+    await assertRateLimited(() => protectLogin(securityContext(db, "203.0.113.11", loginEnv), "reader"));
+    await protectLogin(securityContext(db, "203.0.113.11", loginEnv), "other");
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await protectAdminBootstrap(securityContext(db, "203.0.113.12"));
+    }
+    await assertRateLimited(() => protectAdminBootstrap(securityContext(db, "203.0.113.12")));
+    await protectAdminBootstrap(securityContext(db, "198.51.100.12"));
+
+    const viewEnv = { VIEW_GLOBAL_HOURLY: "1" };
+    await protectContentView(securityContext(db, "203.0.113.13", viewEnv));
+    await assertRateLimited(() => protectContentView(securityContext(db, "198.51.100.13", viewEnv)));
+  } finally {
+    await client.close();
+  }
 });
 
 test("rate-limit secret is generated once in the database without an environment variable", async () => {
-  const client = createClient({ url: ":memory:" });
+  const { client, db } = await migratedDatabase();
   try {
-    await client.execute("CREATE TABLE site_runtime (id INTEGER PRIMARY KEY, rate_limit_secret TEXT)");
-    await client.execute("INSERT INTO site_runtime (id) VALUES (1)");
-    const db = createTursoD1Database({ client });
     const contexts = Array.from({ length: 8 }, () => ({ env: { DB: db }, data: {} }));
     const secrets = await Promise.all(contexts.map((context) => rateLimitSecret(context)));
     assert.equal(new Set(secrets).size, 1);
@@ -132,15 +131,8 @@ test("rate-limit secret is generated once in the database without an environment
 });
 
 test("fixed-window limits block concurrent excess and reopen after the window", async () => {
-  const client = createClient({ url: ":memory:" });
+  const { client, db } = await migratedDatabase();
   try {
-    await client.execute(`CREATE TABLE rate_limits (
-      key TEXT PRIMARY KEY,
-      window_started_at INTEGER NOT NULL,
-      count INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    )`);
-    const db = createTursoD1Database({ client });
     const attempts = await Promise.all(Array.from({ length: 8 }, () => (
       consumeFixedWindow(db, "comment:user:1", 3, 60_000, 1_000_000)
     )));
@@ -152,15 +144,8 @@ test("fixed-window limits block concurrent excess and reopen after the window", 
 });
 
 test("fixed-window decisions expose remaining quota and the exact reset time", async () => {
-  const client = createClient({ url: ":memory:" });
+  const { client, db } = await migratedDatabase();
   try {
-    await client.execute(`CREATE TABLE rate_limits (
-      key TEXT PRIMARY KEY,
-      window_started_at INTEGER NOT NULL,
-      count INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    )`);
-    const db = createTursoD1Database({ client });
     assert.deepEqual(await consumeFixedWindowDecision(db, "register:ip", 2, 10_000, 12_000), {
       allowed: true,
       limit: 2,
@@ -188,31 +173,21 @@ test("fixed-window decisions expose remaining quota and the exact reset time", a
 });
 
 test("runtime maintenance keeps request cleanup separate from counter reconciliation", async () => {
-  const client = createClient({ url: ":memory:" });
+  const { client, db } = await migratedDatabase();
   try {
-    await client.execute("CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE rate_limits (key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE comment_mutations (id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL)");
-    await client.execute("CREATE TABLE comments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, content_type TEXT NOT NULL, content_slug TEXT NOT NULL, parent_id TEXT, status TEXT NOT NULL)");
-    await client.execute("CREATE TABLE account_usage (user_id TEXT PRIMARY KEY, comments_created INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE storage_counters (metric TEXT PRIMARY KEY, value INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE comment_target_usage (content_type TEXT NOT NULL, content_slug TEXT NOT NULL, active_comments INTEGER NOT NULL, published_comments INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (content_type, content_slug))");
-    await client.execute("CREATE TABLE user_avatars (user_id TEXT PRIMARY KEY, byte_size INTEGER NOT NULL)");
+    await seedUser(client, { id: "member-1", username: "reader", nickname: "读者", role: "member", now: 1_000 });
     await client.batch([
-      { sql: "INSERT INTO sessions VALUES (?, ?)", args: ["expired", 999] },
-      { sql: "INSERT INTO sessions VALUES (?, ?)", args: ["active", 1_001] },
-      { sql: "INSERT INTO rate_limits VALUES (?, ?)", args: ["stale", 1_000 - 9 * 86_400_000] },
-      { sql: "INSERT INTO rate_limits VALUES (?, ?)", args: ["fresh", 1_000] },
-      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["old-completed", "completed", 1_000 - 31 * 86_400_000] },
-      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["recent-completed", "completed", 1_000 - 29 * 86_400_000] },
-      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["old-pending", "pending", 1_000 - 31 * 86_400_000] },
-      { sql: "INSERT INTO users VALUES (?, ?)", args: ["member-1", "member"] },
-      { sql: "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?)", args: ["published", "member-1", "post", "example", null, "published"] },
-      { sql: "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?)", args: ["deleted", "member-1", "post", "example", null, "deleted"] },
-      { sql: "INSERT INTO account_usage VALUES (?, ?, ?)", args: ["member-1", 99, 0] },
+      { sql: "INSERT INTO sessions (id_hash, user_id, expires_at, created_at) VALUES (?, 'member-1', ?, 0)", args: ["expired", 999] },
+      { sql: "INSERT INTO sessions (id_hash, user_id, expires_at, created_at) VALUES (?, 'member-1', ?, 0)", args: ["active", 1_001] },
+      { sql: "INSERT INTO rate_limits (key, window_started_at, count, updated_at) VALUES (?, 0, 1, ?)", args: ["stale", 1_000 - 9 * 86_400_000] },
+      { sql: "INSERT INTO rate_limits (key, window_started_at, count, updated_at) VALUES (?, 0, 1, ?)", args: ["fresh", 1_000] },
+      { sql: "INSERT INTO comment_mutations (id, user_id, claim_token, request_hash, status, created_at, updated_at) VALUES (?, 'member-1', 'c1', 'h1', 'completed', 0, ?)", args: ["old-completed", 1_000 - 31 * 86_400_000] },
+      { sql: "INSERT INTO comment_mutations (id, user_id, claim_token, request_hash, status, created_at, updated_at) VALUES (?, 'member-1', 'c2', 'h2', 'completed', 0, ?)", args: ["recent-completed", 1_000 - 29 * 86_400_000] },
+      { sql: "INSERT INTO comment_mutations (id, user_id, claim_token, request_hash, status, created_at, updated_at) VALUES (?, 'member-1', 'c3', 'h3', 'pending', 0, ?)", args: ["old-pending", 1_000 - 31 * 86_400_000] },
+      { sql: "INSERT INTO comments (id, content_type, content_slug, user_id, parent_id, reply_to_user_id, body, status, created_at, updated_at) VALUES ('published', 'post', 'example', 'member-1', NULL, NULL, 'hi', 'published', 1, 1)", args: [] },
+      { sql: "INSERT INTO comments (id, content_type, content_slug, user_id, parent_id, reply_to_user_id, body, status, created_at, updated_at) VALUES ('deleted', 'post', 'example', 'member-1', NULL, NULL, '[已删除]', 'deleted', 1, 1)", args: [] },
+      { sql: "UPDATE account_usage SET comments_created = 99, updated_at = 0 WHERE user_id = 'member-1'", args: [] },
     ], "write");
-    const db = createTursoD1Database({ client });
     const cleanup = await cleanupRuntimeData(db, 1_000);
     assert.deepEqual(cleanup, { expiredSessions: 1, staleRateLimits: 1, staleCommentMutations: 1 });
     assert.deepEqual((await client.execute("SELECT id_hash FROM sessions ORDER BY id_hash")).rows, [{ id_hash: "active" }]);

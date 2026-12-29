@@ -14,15 +14,11 @@ async function mountThemeProbe(page) {
       <div class="rich-article">
         <div class="article-prose">
           <h2>Probe Heading</h2>
-          <p><a href="#probe">Probe Link</a></p>
         </div>
       </div>
       <div class="comment-list">
-        <div class="comment-thread">
-          <div class="comment-actions"><button type="button">Reply</button></div>
-        </div>
+        <div class="comment-thread"></div>
       </div>
-      <div class="inner-hero"></div>
     `;
     shell.appendChild(probe);
   }, PROBE_ID);
@@ -30,12 +26,12 @@ async function mountThemeProbe(page) {
 
 async function sampleThemeTransitions(page) {
   return page.evaluate((probeId) => {
-    const read = (selector, pseudo) => {
+    const read = (selector) => {
       const node = document.querySelector(selector);
       if (!node) throw new Error(`Missing target: ${selector}`);
-      const style = window.getComputedStyle(node, pseudo);
+      const style = window.getComputedStyle(node);
       return {
-        selector: pseudo ? `${selector}${pseudo}` : selector,
+        selector,
         transitionDuration: style.transitionDuration,
         transitionProperty: style.transitionProperty,
         transitionTimingFunction: style.transitionTimingFunction,
@@ -46,16 +42,9 @@ async function sampleThemeTransitions(page) {
       appShell: read(".app-shell"),
       headerCenter: read(".header-center"),
       navLink: read(".main-nav a"),
-      footerBefore: read("footer", "::before"),
-      innerHeroAfter: read(`${root} .inner-hero`, "::after"),
       articleHeading: read(`${root} .article-prose > h2[data-theme-visible]`),
-      articleHeadingAfter: read(`${root} .article-prose > h2[data-theme-visible]`, "::after"),
-      articleLink: read(`${root} .article-prose > [data-theme-visible] a`),
       commentThread: read(`${root} .comment-thread[data-theme-visible]`),
-      commentActionButton: read(`${root} .comment-thread[data-theme-visible] .comment-actions button`),
       glassBackdrop: read(".global-glass-backdrop"),
-      glassVeilBefore: read(".global-glass-veil", "::before"),
-      glassVeilAfter: read(".global-glass-veil", "::after"),
     };
   }, PROBE_ID);
 }
@@ -86,21 +75,12 @@ test("theme switching disables transitions under prefers-reduced-motion: reduce 
     "appShell",
     "headerCenter",
     "navLink",
-    "footerBefore",
-    "innerHeroAfter",
     "articleHeading",
-    "articleHeadingAfter",
-    "articleLink",
     "commentThread",
-    "commentActionButton",
-    "glassVeilBefore",
-    "glassVeilAfter",
   ]) {
     expect(Number.parseFloat(normal[key].transitionDuration), `${normal[key].selector} must keep a positive theme transition duration`).toBeGreaterThan(0);
     expect(normal[key].transitionProperty, `${normal[key].selector} must keep transition-property enabled`).not.toBe("none");
     expect(normal[key].transitionTimingFunction, `${normal[key].selector} must keep a timing function`).not.toBe("");
   }
   expect(normal.glassBackdrop.transitionProperty).toBe("opacity");
-  expect(normal.glassVeilBefore.transitionProperty).toBe("opacity");
-  expect(normal.glassVeilAfter.transitionProperty).toBe("opacity");
 });

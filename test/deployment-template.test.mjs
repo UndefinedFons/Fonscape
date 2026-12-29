@@ -40,7 +40,7 @@ test("one-click deployment asks for only an empty administrator bootstrap token"
   assert.match(environmentExample, /^ADMIN_BOOTSTRAP_TOKEN=\s*$/mu);
   assert.doesNotMatch(environmentExample, /ADMIN_USERNAME|RATE_LIMIT_SALT|TURSO_/u);
   assert.deepEqual(wrangler.d1_databases.map(({ binding }) => binding), ["DB"]);
-  if (wrangler.name === "fonscape") {
+  if (wrangler.name === "fonscape" || wrangler.name === "fonscape-blog") {
     assert.equal(Object.hasOwn(wrangler.d1_databases[0], "database_id"), false);
   }
   assert.doesNotMatch(JSON.stringify(wrangler), /TURSO_/u);

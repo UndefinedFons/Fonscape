@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import test from "node:test";
 import worker, { audioAssetSizes, canonicalAudioPathname } from "../worker/index.ts";
+import { migratedDatabase, seedUser } from "./helpers/runtime-database.mjs";
 
 function executionContext() {
   return { waitUntil() {} };
@@ -121,36 +122,41 @@ test("Worker serves the setup pathname while redirecting the retired admin route
 });
 
 test("Worker runs database hygiene through its scheduled handler", async () => {
-  const queries = [];
-  const db = {
-    prepare(sql) {
-      let values = [];
-      const statement = {
-        bind(...next) {
-          values = next;
-          return statement;
-        },
-        async run() {
-          queries.push({ sql, values });
-          return { meta: { changes: 2 } };
-        },
-      };
-      return statement;
-    },
-    async batch(statements) {
-      return Promise.all(statements.map((statement) => statement.run()));
-    },
-  };
+  const { client, db } = await migratedDatabase();
+  const now = 40 * 86_400_000;
+  try {
+    await seedUser(client, { id: "member-1", username: "reader01", nickname: "读者", role: "member", now });
+    await client.batch([
+      { sql: "INSERT INTO sessions (id_hash, user_id, expires_at, created_at) VALUES (?, 'member-1', ?, 0)", args: ["expired", now - 1] },
+      { sql: "INSERT INTO sessions (id_hash, user_id, expires_at, created_at) VALUES (?, 'member-1', ?, 0)", args: ["active", now + 60_000] },
+      { sql: "INSERT INTO rate_limits (key, window_started_at, count, updated_at) VALUES (?, 0, 1, ?)", args: ["stale", now - 9 * 86_400_000] },
+      { sql: "INSERT INTO rate_limits (key, window_started_at, count, updated_at) VALUES (?, 0, 1, ?)", args: ["fresh", now] },
+      { sql: "INSERT INTO comment_mutations (id, user_id, claim_token, request_hash, status, created_at, updated_at) VALUES (?, 'member-1', 'c1', 'h1', 'completed', 0, ?)", args: ["old-completed", now - 31 * 86_400_000] },
+      { sql: "INSERT INTO comment_mutations (id, user_id, claim_token, request_hash, status, created_at, updated_at) VALUES (?, 'member-1', 'c2', 'h2', 'completed', 0, ?)", args: ["recent-completed", now - 29 * 86_400_000] },
+      { sql: "INSERT INTO comments (id, content_type, content_slug, user_id, parent_id, reply_to_user_id, body, status, created_at, updated_at) VALUES ('comment-1', 'post', 'example', 'member-1', NULL, NULL, 'hi', 'published', 1, 1)", args: [] },
+      { sql: "UPDATE account_usage SET comments_created = 99, updated_at = 0 WHERE user_id = 'member-1'", args: [] },
+    ], "write");
 
-  await worker.scheduled({ scheduledTime: 123_456 }, { DB: db }, executionContext());
-  assert.equal(queries.length, 9);
-  assert.match(queries[0].sql, /DELETE FROM sessions/u);
-  assert.match(queries[1].sql, /DELETE FROM rate_limits/u);
-  assert.match(queries[2].sql, /DELETE FROM comment_mutations/u);
-  assert.match(queries[6].sql, /DELETE FROM comment_target_usage/u);
-  assert.match(queries[7].sql, /INSERT INTO comment_target_usage/u);
-  assert.match(queries[8].sql, /avatar_bytes/u);
-  assert.equal(queries[0].values[0], 123_456);
+    await worker.scheduled({ scheduledTime: now }, { DB: db }, executionContext());
+
+    assert.deepEqual((await client.execute("SELECT id_hash FROM sessions ORDER BY id_hash")).rows, [{ id_hash: "active" }]);
+    assert.deepEqual((await client.execute("SELECT key FROM rate_limits ORDER BY key")).rows, [{ key: "fresh" }]);
+    assert.deepEqual((await client.execute("SELECT id FROM comment_mutations ORDER BY id")).rows, [{ id: "recent-completed" }]);
+    assert.equal(Number((await client.execute("SELECT comments_created FROM account_usage WHERE user_id = 'member-1'")).rows[0].comments_created), 1);
+    assert.deepEqual((await client.execute("SELECT content_type, content_slug, active_comments, published_comments FROM comment_target_usage")).rows, [{
+      content_type: "post",
+      content_slug: "example",
+      active_comments: 1,
+      published_comments: 1,
+    }]);
+    assert.deepEqual((await client.execute("SELECT metric, value FROM storage_counters ORDER BY metric")).rows, [
+      { metric: "avatar_bytes", value: 0 },
+      { metric: "comments_created", value: 1 },
+      { metric: "member_accounts", value: 1 },
+    ]);
+  } finally {
+    await client.close();
+  }
 });
 
 test("Wrangler config schedules weekly runtime reconciliation", async () => {

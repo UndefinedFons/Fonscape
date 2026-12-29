@@ -42,9 +42,14 @@ test("recent route intent postpones idle prefetch and upgrades its hero priority
   harness.installDom("/");
   const originalImage = globalThis.Image;
   const originalSetTimeout = window.setTimeout;
+  const originalClearTimeout = window.clearTimeout;
+  const originalRequestIdle = window.requestIdleCallback;
+  const originalCancelIdle = window.cancelIdleCallback;
   const originalPerformance = Object.getOwnPropertyDescriptor(globalThis, "performance");
   const images = [];
-  const idleCallbacks = [];
+  const idleCallbacks = new Map();
+  const timers = new Map();
+  let nextHandle = 1;
   let now = 1000;
   globalThis.Image = class {
     constructor() { this.listeners = []; }
@@ -52,16 +57,45 @@ test("recent route intent postpones idle prefetch and upgrades its hero priority
     completeLoad() { this.listeners.splice(0).forEach((callback) => callback()); }
     set src(value) { this.source = value; images.push(this); }
   };
+  Object.defineProperty(globalThis, "performance", { configurable: true, value: { now: () => now } });
+  window.requestIdleCallback = (callback) => {
+    const id = nextHandle++;
+    idleCallbacks.set(id, callback);
+    return id;
+  };
+  window.cancelIdleCallback = (id) => {
+    idleCallbacks.delete(id);
+  };
+  window.setTimeout = (callback, delay = 0, ...args) => {
+    const id = nextHandle++;
+    timers.set(id, { runAt: now + Number(delay), callback: () => callback(...args) });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    timers.delete(id);
+  };
   const flushIdle = async () => {
-    const callback = idleCallbacks.shift();
-    assert.ok(callback, "expected a queued idle prefetch callback");
-    callback();
+    const entry = idleCallbacks.entries().next().value;
+    if (entry) {
+      const [id, callback] = entry;
+      idleCallbacks.delete(id);
+      callback({ didTimeout: false, timeRemaining: () => 50 });
+    }
     await Promise.resolve();
     await Promise.resolve();
   };
-  window.setTimeout = (callback, delay, ...args) => delay === 900
-    ? (idleCallbacks.push(callback), -1)
-    : originalSetTimeout(callback, delay, ...args);
+  const advance = async (ms) => {
+    now += ms;
+    const due = [...timers.entries()]
+      .filter(([, timer]) => timer.runAt <= now)
+      .sort((left, right) => left[1].runAt - right[1].runAt);
+    for (const [id, timer] of due) {
+      if (!timers.has(id)) continue;
+      timers.delete(id);
+      timer.callback();
+    }
+    await flushIdle();
+  };
   try {
     await harness.mountFixture({ distinctHeroes: true });
     const link = await waitFor(() => {
@@ -69,8 +103,7 @@ test("recent route intent postpones idle prefetch and upgrades its hero priority
       assert.ok(item);
       return item;
     });
-    assert.ok(idleCallbacks.length, "unrelated routes should wait for an idle turn");
-    Object.defineProperty(globalThis, "performance", { configurable: true, value: { now: () => now } });
+    assert.ok(idleCallbacks.size > 0, "unrelated routes should wait for an idle turn");
     await act(async () => link.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
     const postImage = await waitFor(() => {
       const item = images.find((image) => image.source === "/fonscape/test-posts.svg" && image.fetchPriority === "low");
@@ -79,20 +112,10 @@ test("recent route intent postpones idle prefetch and upgrades its hero priority
     });
     assert.equal(postImage.fetchPriority, "low");
 
-    await flushIdle();
-    assert.ok(idleCallbacks.length, "recent intent postpones the unrelated idle queue");
-    now = 2000;
-    await flushIdle();
-    assert.equal(images.some((image) => image.source === "/fonscape/test-music.svg"), false, "idle work must resume serially after intent");
-    const poemImage = images.find((image) => image.source === "/fonscape/test-poems.svg");
-    if (poemImage) {
-      assert.equal(idleCallbacks.length, 0, "next idle hero waits for the current hero image to settle");
-      poemImage.completeLoad();
-      await Promise.resolve();
-      await Promise.resolve();
-    }
-    now = 3000;
-    await flushIdle();
+    while (idleCallbacks.size) await flushIdle();
+    assert.equal(images.some((image) => image.source === "/fonscape/test-music.svg"), false, "recent intent postpones the unrelated idle queue");
+    await advance(1000);
+    while (idleCallbacks.size) await flushIdle();
     assert.equal(images.find((image) => image.source === "/fonscape/test-music.svg")?.fetchPriority, "low");
 
     await act(async () => link.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
@@ -100,6 +123,11 @@ test("recent route intent postpones idle prefetch and upgrades its hero priority
   } finally {
     globalThis.Image = originalImage;
     window.setTimeout = originalSetTimeout;
+    window.clearTimeout = originalClearTimeout;
+    if (originalRequestIdle) window.requestIdleCallback = originalRequestIdle;
+    else delete window.requestIdleCallback;
+    if (originalCancelIdle) window.cancelIdleCallback = originalCancelIdle;
+    else delete window.cancelIdleCallback;
     if (originalPerformance) Object.defineProperty(globalThis, "performance", originalPerformance);
     else delete globalThis.performance;
   }

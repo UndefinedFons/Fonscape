@@ -134,6 +134,16 @@ export async function traverse(direction) {
 
 export { waitFor };
 
+export async function closeAccountDialog() {
+  const closeButton = document.querySelector('.account-dialog [aria-label="关闭"]');
+  assert.ok(closeButton, "missing account dialog close button");
+  await act(async () => closeButton.click());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await waitFor(() => assert.equal(document.querySelector(".account-dialog"), null));
+}
+
 export function createAppTestHarness() {
   let viteServer;
   let createRoot;
@@ -153,7 +163,7 @@ export function createAppTestHarness() {
     return createRoot;
   }
 
-  function installDom(path = "/admin/setup", { includeFullFontStylesheet = true } = {}) {
+  function installDom(path = "/admin/setup", { includeFullFontStylesheet = true, reducedMotion = false } = {}) {
     const jsdom = new JSDOM(
       '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
       { url: `https://fonscape.test${path}`, pretendToBeVisual: true },
@@ -161,7 +171,7 @@ export function createAppTestHarness() {
     const replaceCalls = [];
 
     jsdom.window.matchMedia = (query) => ({
-      matches: false,
+      matches: reducedMotion && query.includes("prefers-reduced-motion: reduce"),
       media: query,
       onchange: null,
       addListener() {},

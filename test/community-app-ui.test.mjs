@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { getEnabledCollectionTypes } from "../src/sectionAvailability.ts";
 import {
   button,
+  closeAccountDialog,
   commentFixture,
   communityOnConfig,
   createAppTestHarness,
@@ -12,6 +13,31 @@ import {
   member,
   waitFor,
 } from "./helpers/app-ui-harness.mjs";
+
+const adminSessionFixture = Object.freeze({
+  ...member,
+  id: "admin-1",
+  username: "admin",
+  nickname: "站长",
+  role: "admin",
+  unreadReplies: 0,
+  unreadAdminComments: 0,
+});
+
+function replyFixture(id, extra = {}) {
+  return {
+    id,
+    body: id,
+    createdAt: Date.now(),
+    contentType: "post",
+    contentSlug: "site-friends",
+    repliedToBody: "原文",
+    repliedToCommentId: "parent-1",
+    unread: false,
+    author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
+    ...extra,
+  };
+}
 
 const harness = createAppTestHarness();
 
@@ -164,7 +190,7 @@ test("collapsed replies toggle the inert boundary along with their expansion sta
 });
 
 test("account messages refresh on reopening and invalidate after writes without accepting late stale responses", async () => {
-  harness.installDom("/friends");
+  harness.installDom("/friends", { reducedMotion: true });
   let comments = [commentFixture("cached", { contentType: "post", contentSlug: "site-friends" })];
   let deferComments = false;
   let failComments = false;
@@ -201,22 +227,7 @@ test("account messages refresh on reopening and invalidate after writes without 
     await act(async () => button("我的消息").click());
     await waitFor(() => assert.ok(document.querySelector(".account-comment-list")));
   };
-  const close = async () => {
-    const callbacks = [];
-    const originalSetTimeout = window.setTimeout;
-    const originalClearTimeout = window.clearTimeout;
-    window.setTimeout = (callback, delay, ...args) => delay === 240 ? (callbacks.push(callback), -1) : originalSetTimeout(callback, delay, ...args);
-    window.clearTimeout = (id) => { if (id !== -1) originalClearTimeout(id); };
-    try {
-      await act(async () => document.querySelector('.account-dialog [aria-label="关闭"]').click());
-      assert.equal(callbacks.length, 1);
-      await act(async () => callbacks[0]());
-      assert.equal(document.querySelector(".account-dialog"), null);
-    } finally {
-      window.setTimeout = originalSetTimeout;
-      window.clearTimeout = originalClearTimeout;
-    }
-  };
+  const close = closeAccountDialog;
   await waitFor(() => assert.ok(document.querySelector(".comment-composer textarea")));
   await openMessages();
   await close();
@@ -482,24 +493,14 @@ test("groupCommentThreads groups thousands of replies in chronological order", a
 });
 
 test("notification feeds retain cached items on refresh failure and offer retry when empty", async () => {
-  harness.installDom("/friends");
+  harness.installDom("/friends", { reducedMotion: true });
   let failReplies = false;
   await harness.mountFixture({ handleApi: (url) => {
     if (url.pathname === "/api/me/replies") {
       return failReplies
         ? Response.json({ error: "暂不可用", code: "temporary_failure" }, { status: 503 })
         : Response.json({
-          replies: [{
-            id: "reply-cached",
-            body: "已缓存回复",
-            createdAt: Date.now(),
-            contentType: "post",
-            contentSlug: "site-friends",
-            repliedToBody: "原文",
-            repliedToCommentId: "parent-1",
-            unread: true,
-            author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
-          }],
+          replies: [replyFixture("reply-cached", { body: "已缓存回复", unread: true })],
           hasMore: false,
           nextCursor: null,
         });
@@ -507,22 +508,6 @@ test("notification feeds retain cached items on refresh failure and offer retry 
     if (url.pathname === "/api/comments") return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
     return undefined;
   } });
-  const closeAccountDialog = async () => {
-    const callbacks = [];
-    const originalSetTimeout = window.setTimeout;
-    const originalClearTimeout = window.clearTimeout;
-    window.setTimeout = (callback, delay, ...args) => delay === 240 ? (callbacks.push(callback), -1) : originalSetTimeout(callback, delay, ...args);
-    window.clearTimeout = (id) => { if (id !== -1) originalClearTimeout(id); };
-    try {
-      await act(async () => document.querySelector('.account-dialog [aria-label="关闭"]').click());
-      assert.equal(callbacks.length, 1);
-      await act(async () => callbacks[0]());
-      assert.equal(document.querySelector(".account-dialog"), null);
-    } finally {
-      window.setTimeout = originalSetTimeout;
-      window.clearTimeout = originalClearTimeout;
-    }
-  };
   await waitFor(() => assert.ok(document.querySelector(".account-nav-button")));
   await act(async () => document.querySelector(".account-nav-button").click());
   await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
@@ -540,7 +525,7 @@ test("notification feeds retain cached items on refresh failure and offer retry 
 
 test("notification tabs revalidate after initial prefetch while the account dialog remains open", async () => {
   harness.installDom("/friends");
-  let adminSession = { ...member, id: "admin-1", username: "admin", nickname: "站长", role: "admin", unreadReplies: 0, unreadAdminComments: 0 };
+  let adminSession = { ...adminSessionFixture };
   let replyRequests = 0;
   let adminCommentRequests = 0;
   let hasNewNotifications = false;
@@ -551,17 +536,7 @@ test("notification tabs revalidate after initial prefetch while the account dial
       replyRequests += 1;
       const body = hasNewNotifications ? "新回复" : "旧回复";
       return Response.json({
-        replies: [{
-          id: hasNewNotifications ? "reply-new" : "reply-old",
-          body,
-          createdAt: Date.now(),
-          contentType: "post",
-          contentSlug: "site-friends",
-          repliedToBody: "原文",
-          repliedToCommentId: "parent-1",
-          unread: hasNewNotifications,
-          author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
-        }],
+        replies: [replyFixture(hasNewNotifications ? "reply-new" : "reply-old", { body, unread: hasNewNotifications })],
         hasMore: false,
         nextCursor: null,
       });
@@ -615,17 +590,7 @@ const notificationFeeds = [
     responseKey: "replies",
     listSelector: ".account-reply-list",
     readCache: (data, viewerId) => data.cachedMyReplies(viewerId),
-    makeItem: (id, createdAt) => ({
-      id,
-      body: id,
-      createdAt,
-      contentType: "post",
-      contentSlug: "site-friends",
-      repliedToBody: "原文",
-      repliedToCommentId: "parent-1",
-      unread: false,
-      author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
-    }),
+    makeItem: (id, createdAt) => replyFixture(id, { createdAt }),
   },
   {
     name: "收到评论",
@@ -656,7 +621,7 @@ function readFeedIds(selector) {
 }
 
 test("notification feeds keep contiguous pages when background refresh and load more finish in either order", async (t) => {
-  const adminSession = { ...member, id: "admin-1", username: "admin", nickname: "站长", role: "admin", unreadReplies: 0, unreadAdminComments: 0 };
+  const adminSession = adminSessionFixture;
   const tabButton = (label) => [...document.querySelectorAll('.account-mode-tabs [role="tab"]')].find((item) => item.textContent?.includes(label));
 
   for (const feed of notificationFeeds) {
@@ -778,7 +743,7 @@ test("notification feeds keep contiguous pages when background refresh and load 
 });
 
 test("returning to a notification tab during an in-flight page load prevents stale page merges", async (t) => {
-  const adminSession = { ...member, id: "admin-1", username: "admin", nickname: "站长", role: "admin", unreadReplies: 0, unreadAdminComments: 0 };
+  const adminSession = adminSessionFixture;
   const tabButton = (label) => [...document.querySelectorAll('.account-mode-tabs [role="tab"]')].find((item) => item.textContent?.includes(label));
 
   for (const feed of notificationFeeds) {
