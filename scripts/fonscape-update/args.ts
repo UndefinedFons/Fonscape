@@ -11,7 +11,7 @@ export function usage(): string {
   pnpm fonscape update --take-incoming <冲突文件> [--take-incoming <另一个冲突文件>]
   pnpm fonscape update --reconcile-theme [--apply]
   pnpm fonscape update --apply --resolutions <已解决冲突目录>
-  pnpm fonscape update --rollback <备份目录>
+  pnpm fonscape update --rollback <备份目录> [--force]
 
 默认仅预演，不会修改文件。站点必须已有 ${VERSION_FILE}；缺少 marker 时，
 即使提供 --from 也会停止，升级器不会猜测或初始化来源版本。
@@ -25,6 +25,7 @@ export function parseArgs(argv: string[]): UpdateOptions {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--apply") parsed.apply = true;
+    else if (arg === "--force") parsed.force = true;
     else if (arg === "--reconcile-theme") parsed.reconcile_theme = true;
     else if (arg === "--help" || arg === "-h") parsed.help = true;
     else if (["--from", "--to", "--project", "--repository", "--source-dir", "--target-dir", "--resolutions", "--rollback", "--keep", "--take-incoming"].includes(arg)) {

@@ -263,9 +263,10 @@ export async function createBackup(project: string, plan: UpdatePlan): Promise<s
     const filesRoot = join(root, "files");
     await assertNoManagedSymlink(filesRoot, item.path);
     const destination = absoluteManagedPath(filesRoot, item.path);
+    const afterHash = item.operation === "delete" ? null : hash(item.content);
     const present = await copyOptional(source, destination);
-    if (present) entries.push({ path: item.path, present: true, mode: await modeFor(project, item.path) });
-    else entries.push({ path: item.path, present: false, mode: null });
+    if (present) entries.push({ path: item.path, present: true, mode: await modeFor(project, item.path), afterHash });
+    else entries.push({ path: item.path, present: false, mode: null, afterHash });
   }
   await writeFile(join(root, "backup.json"), `${JSON.stringify({
     schemaVersion: 1,
@@ -390,10 +391,21 @@ async function readBackup(project: string, backupArgument: string): Promise<Read
       throw error;
     });
     if (destinationInfo?.isDirectory()) throw new Error(`回滚目标不能是目录：${safePath}`);
+    let afterHash: string | null | undefined;
+    if (Object.hasOwn(rawEntry, "afterHash") && rawEntry.afterHash !== undefined) {
+      if (rawEntry.afterHash === null) {
+        afterHash = null;
+      } else if (typeof rawEntry.afterHash === "string" && /^[0-9a-f]{64}$/iu.test(rawEntry.afterHash)) {
+        afterHash = rawEntry.afterHash.toLowerCase();
+      } else {
+        throw new Error(`备份条目 afterHash 无效：${safePath}`);
+      }
+    }
+    const afterHashField = afterHash === undefined ? {} : { afterHash };
     if (rawEntry.present) {
       if (mode === null) throw new Error(`备份条目 mode 无效：${safePath}`);
-      entries.push({ path: safePath, present: true, mode });
-    } else entries.push({ path: safePath, present: false, mode: null });
+      entries.push({ path: safePath, present: true, mode, ...afterHashField });
+    } else entries.push({ path: safePath, present: false, mode: null, ...afterHashField });
   }
   metadata.entries = entries;
   await assertNoManagedSymlink(project, VERSION_FILE);
@@ -413,14 +425,68 @@ async function rollbackUnlocked(project: string, backupArgument: string): Promis
   else await atomicWrite(join(project, VERSION_FILE), Buffer.from(metadata.previousVersion));
 }
 
-export async function rollback(project: string, backupArgument: string): Promise<void> {
+async function findPostUpgradeModifications(project: string, metadata: BackupMetadata): Promise<string[]> {
+  const modified: string[] = [];
+  for (const entry of metadata.entries) {
+    if (entry.afterHash === undefined) continue;
+    await assertNoManagedSymlink(project, entry.path);
+    const current = await readOptional(absoluteManagedPath(project, entry.path));
+    if (hash(current) !== entry.afterHash) modified.push(entry.path);
+  }
+  return modified.sort((a, b) => a.localeCompare(b));
+}
+
+async function savePreRollbackSnapshot(project: string, backup: string, modifiedPaths: string[]): Promise<string> {
+  const timestamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
+  const snapshotDirectory = await ensureStateSubdirectory(project, "pre-rollback");
+  const snapshotName = `${timestamp}-${basename(backup)}`;
+  const root = join(snapshotDirectory, snapshotName);
+  await assertNoManagedSymlink(project, `${UPDATE_DIRECTORY}/pre-rollback/${snapshotName}`);
+  if (await exists(root)) throw new Error(`回滚前安全副本目录已存在，已停止以免覆盖：${root}`);
+  await mkdir(root, { recursive: true });
+  const filesRoot = join(root, "files");
+  const entries: Array<{ path: string; present: boolean }> = [];
+  for (const path of modifiedPaths) {
+    await assertNoManagedSymlink(project, path);
+    const source = absoluteManagedPath(project, path);
+    await assertNoManagedSymlink(filesRoot, path);
+    const destination = absoluteManagedPath(filesRoot, path);
+    entries.push({ path, present: await copyOptional(source, destination) });
+  }
+  await writeFile(join(root, "pre-rollback.json"), `${JSON.stringify({
+    schemaVersion: 1,
+    backup: basename(backup),
+    createdAt: timestamp,
+    modifiedPaths,
+    entries,
+  }, null, 2)}\n`);
+  return root;
+}
+
+export async function rollback(
+  project: string,
+  backupArgument: string,
+  options: { force?: boolean } = {},
+): Promise<{ safetyBackup: string | null }> {
   return withUpdateLock(project, async () => {
-    const { metadata } = await readBackup(project, backupArgument);
+    const { backup, metadata } = await readBackup(project, backupArgument);
     const currentVersionRaw = await readOptional(join(project, VERSION_FILE));
     const currentVersion = currentVersionRaw === null ? null : normalizeVersion(currentVersionRaw.toString("utf8"), "当前站点版本");
     if (currentVersion !== metadata.targetVersion) {
       throw new Error(`当前安装版本（${currentVersion ?? "未知"}）与备份目标版本（${metadata.targetVersion}）不一致，已阻止跨版本回滚。请先回滚最近的升级备份。`);
     }
+    const modifiedPaths = await findPostUpgradeModifications(project, metadata);
+    let safetyBackup: string | null = null;
+    if (modifiedPaths.length > 0) {
+      if (!options.force) {
+        throw new Error(
+          `检测到以下文件在升级后被修改，手动回滚已停止以避免覆盖改动：${modifiedPaths.join("、")}。`
+          + "请先提交或备份这些修改；若确认覆盖，请增加 --force（回滚前会自动保存安全副本到 .fonscape-update/pre-rollback）。",
+        );
+      }
+      safetyBackup = await savePreRollbackSnapshot(project, backup, modifiedPaths);
+    }
     await rollbackUnlocked(project, backupArgument);
+    return { safetyBackup };
   });
 }

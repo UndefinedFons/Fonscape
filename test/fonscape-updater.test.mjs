@@ -58,7 +58,7 @@ async function createUpdaterFixture(context) {
     const [name] = await readdir(rootDir);
     return join(rootDir, name);
   };
-  const rollback = (backupPath) => main(["update", "--project", project, "--rollback", relative(project, backupPath)]);
+  const rollback = (backupPath, extra = []) => main(["update", "--project", project, "--rollback", relative(project, backupPath), ...extra]);
   const resolutionsDir = join(project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
   return { root, source, target, project, resolutionsDir, update, latestBackup, rollback };
 }
@@ -260,4 +260,33 @@ test("manifest ownership, version markers, and rollback guards abort before modi
   await assert.rejects(rollbackSite.rollback(backup), /备份文件缺失或不是普通文件/u);
   await writeJson(metaPath, { ...meta, entries: [{ path: "../escape.txt", present: false, mode: null }] });
   await assert.rejects(rollbackSite.rollback(backup), /不安全的路径/u);
+});
+
+test("manual rollback refuses to overwrite post-upgrade edits unless forced with safety snapshot", async (context) => {
+  const site = await createUpdaterFixture(context);
+  await site.update(["--apply"]);
+  const backup = await site.latestBackup();
+
+  await put(site.project, "src/App.jsx", "const version = 'user-edit';\n");
+  await put(site.project, "scripts/new-feature.mjs", "export const enabled = false;\n");
+  await assert.rejects(site.rollback(backup), /升级后被修改[\s\S]*scripts\/new-feature\.mjs[\s\S]*src\/App\.jsx/u);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'user-edit';\n");
+  assert.equal(await readFile(join(site.project, "scripts/new-feature.mjs"), "utf8"), "export const enabled = false;\n");
+
+  await site.rollback(backup, ["--force"]);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  await assert.rejects(access(join(site.project, "scripts/new-feature.mjs")), { code: "ENOENT" });
+
+  const preRollbackRoot = join(site.project, ".fonscape-update", "pre-rollback");
+  const [snapshotName] = await readdir(preRollbackRoot);
+  assert.equal(await readFile(join(preRollbackRoot, snapshotName, "files", "src/App.jsx"), "utf8"), "const version = 'user-edit';\n");
+  assert.equal(await readFile(join(preRollbackRoot, snapshotName, "files", "scripts/new-feature.mjs"), "utf8"), "export const enabled = false;\n");
+
+  // Unmodified upgrade still rolls back without --force.
+  const cleanSite = await createUpdaterFixture(context);
+  await cleanSite.update(["--apply"]);
+  const cleanBackup = await cleanSite.latestBackup();
+  await cleanSite.rollback(cleanBackup);
+  assert.equal(await readFile(join(cleanSite.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  await assert.rejects(access(join(cleanSite.project, "scripts/new-feature.mjs")), { code: "ENOENT" });
 });
