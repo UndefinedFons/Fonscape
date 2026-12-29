@@ -11,6 +11,7 @@ import {
   loadMyReplies,
   loadReceivedComments,
 } from "../src/community/accountData.ts";
+import { groupCommentThreads } from "../src/community/commentUtils.ts";
 import { patchGlobals } from "./helpers/vite-dom.mjs";
 
 const feeds = [
@@ -174,4 +175,18 @@ test("invalidateAccountData prevents late my-comments responses from overwriting
     invalidateAccountData();
     restoreFetch();
   }
+});
+
+test("groupCommentThreads groups thousands of replies in chronological order", () => {
+  const root = { ...feeds[1].makeItem("root", 100), unread: undefined };
+  const replies = Array.from({ length: 3000 }, (_, index) => ({
+    ...feeds[1].makeItem(`reply-${index}`, 3100 - index),
+    parentId: "root",
+    unread: undefined,
+  }));
+  const threads = groupCommentThreads([root, ...replies]);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].replies.length, 3000);
+  assert.equal(threads[0].replies[0].id, "reply-2999");
+  assert.equal(threads[0].replies.at(-1).id, "reply-0");
 });
