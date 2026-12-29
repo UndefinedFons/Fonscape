@@ -170,10 +170,32 @@ export async function insertCommentWithRateLimitsAtomically(db: Database, {
 }
 
 export function isCommentMutationRollback(error: unknown): boolean {
-  const code = String(error && typeof error === "object" && "code" in error ? error.code : "");
-  const message = error instanceof Error ? error.message : String(error);
-  return /SQLITE_CONSTRAINT(?:_CHECK)?/iu.test(code)
-    && /comment_mutations|pending|completed/iu.test(message);
+  const codes: string[] = [];
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current !== null && current !== undefined && !seen.has(current); depth += 1) {
+    seen.add(current);
+    if (typeof current === "object") {
+      if ("code" in current && current.code !== undefined && current.code !== null) {
+        codes.push(String(current.code));
+      }
+      if (current instanceof Error) messages.push(current.message);
+      else if ("message" in current && current.message !== undefined && current.message !== null) {
+        messages.push(String(current.message));
+      }
+      current = "cause" in current ? current.cause : undefined;
+    } else {
+      messages.push(String(current));
+      break;
+    }
+  }
+  const combinedCodes = codes.join("\n");
+  const combinedMessages = messages.join("\n");
+  const isCheckConstraint = /SQLITE_CONSTRAINT_CHECK/iu.test(combinedCodes)
+    || /CHECK\s+constraint\s+failed/iu.test(combinedMessages);
+  const isCommentMutationStatus = /comment_mutations|status\s+IN\s*\(\s*'pending'\s*,\s*'completed'\s*\)|\bpending\b.*\bcompleted\b/iu.test(combinedMessages);
+  return isCheckConstraint && isCommentMutationStatus;
 }
 
 export async function prepareCommentRatePolicies(context: RequestContext, user: UserRow): Promise<RateLimitPolicyResult[]> {

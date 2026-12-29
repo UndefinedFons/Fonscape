@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isCommentMutationRollback } from "../functions/_lib/abuse/comments.ts";
 import { commentCapacityFailure, insertCommentWithRateLimitsAtomically } from "../functions/_lib/abuse.ts";
 import { onRequest } from "../functions/api/[[path]].ts";
 import { ApiError, hashPassword, sha256 } from "../functions/_lib/community.ts";
@@ -118,6 +119,59 @@ test("rejected comment mutations roll back every partial rate-window charge", as
     assert.equal((await response.json()).code, "rate_limited");
     assert.equal((await client.execute("SELECT COUNT(*) AS count FROM comment_mutations")).rows[0].count, 1);
     assert.deepEqual((await client.execute("SELECT key, window_started_at, count FROM rate_limits ORDER BY key, window_started_at")).rows, before);
+  } finally {
+    await client.close();
+  }
+});
+
+test("D1-shaped CHECK constraint rollback errors classify accurately without masking real DB errors", async () => {
+  assert.equal(isCommentMutationRollback(Object.assign(new Error("SQLITE_CONSTRAINT_CHECK: CHECK constraint failed: status IN ('pending', 'completed')"), { code: "SQLITE_CONSTRAINT_CHECK" })), true);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: CHECK constraint failed: status IN ('pending', 'completed'): SQLITE_CONSTRAINT")), true);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: batch failed", { cause: new Error("CHECK constraint failed: comment_mutations") })), true);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: UNIQUE constraint failed: comment_mutations.claim_token: SQLITE_CONSTRAINT")), false);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: CHECK constraint failed: role IN ('member', 'admin'): SQLITE_CONSTRAINT")), false);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: no such table: comment_mutations")), false);
+
+  const { client, db } = await migratedDatabase();
+  try {
+    const user = await seedUser(client, { now: Date.now() });
+    const d1WrappedDb = {
+      prepare: (...args) => db.prepare(...args),
+      async batch(statements) {
+        try {
+          return await db.batch(statements);
+        } catch (error) {
+          throw new Error(`D1_ERROR: ${error instanceof Error ? error.message : String(error)}: SQLITE_CONSTRAINT`);
+        }
+      },
+    };
+    const rateEnv = { COMMENT_USER_10M: "1" };
+    const first = requestContext({
+      path: ["comments"], method: "POST", db: d1WrappedDb, currentUser: user, env: rateEnv,
+      body: { type: "post", slug: "site-about", body: "首条", clientMutationId: "1f5d9be1-5d2b-48da-8ee3-2fb94c0a7e01" },
+    });
+    assert.equal((await onRequest(first)).status, 201);
+    await first.settle();
+
+    const limited = requestContext({
+      path: ["comments"], method: "POST", db: d1WrappedDb, currentUser: user, env: rateEnv,
+      body: { type: "post", slug: "site-about", body: "超限", clientMutationId: "2f5d9be1-5d2b-48da-8ee3-2fb94c0a7e02" },
+    });
+    const limitedRes = await onRequest(limited);
+    await limited.settle();
+    assert.equal(limitedRes.status, 429);
+    assert.equal((await limitedRes.json()).code, "rate_limited");
+    assert.ok(Number(limitedRes.headers.get("Retry-After")) > 0);
+
+    const admin = await seedUser(client, { id: "admin-cap", username: "admincap", role: "admin", now: Date.now() });
+    const full = requestContext({
+      path: ["comments"], method: "POST", db: d1WrappedDb, currentUser: admin, env: { MAX_TOTAL_COMMENTS: "1" },
+      body: { type: "post", slug: "site-about", body: "满容量", clientMutationId: "3f5d9be1-5d2b-48da-8ee3-2fb94c0a7e03" },
+    });
+    const fullRes = await onRequest(full);
+    await full.settle();
+    assert.equal(fullRes.status, 503);
+    assert.equal((await fullRes.json()).code, "comment_capacity_reached");
   } finally {
     await client.close();
   }
