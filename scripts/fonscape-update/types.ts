@@ -70,8 +70,8 @@ export interface UpdateOptions {
 }
 
 export type BackupEntry =
-  | { path: string; present: true; mode: number; afterHash?: string | null }
-  | { path: string; present: false; mode: null; afterHash?: string | null };
+  | { path: string; present: true; mode: number; afterHash?: string | null; afterMode?: number | null }
+  | { path: string; present: false; mode: null; afterHash?: string | null; afterMode?: number | null };
 
 export interface BackupMetadata {
   schemaVersion: 1;

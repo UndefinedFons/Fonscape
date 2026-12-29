@@ -170,32 +170,31 @@ export async function insertCommentWithRateLimitsAtomically(db: Database, {
 }
 
 export function isCommentMutationRollback(error: unknown): boolean {
-  const codes: string[] = [];
-  const messages: string[] = [];
   const seen = new Set<unknown>();
   let current: unknown = error;
   for (let depth = 0; depth < 5 && current !== null && current !== undefined && !seen.has(current); depth += 1) {
     seen.add(current);
+    let nodeCode = "";
+    let nodeMessage = "";
     if (typeof current === "object") {
       if ("code" in current && current.code !== undefined && current.code !== null) {
-        codes.push(String(current.code));
+        nodeCode = String(current.code);
       }
-      if (current instanceof Error) messages.push(current.message);
+      if (current instanceof Error) nodeMessage = current.message;
       else if ("message" in current && current.message !== undefined && current.message !== null) {
-        messages.push(String(current.message));
+        nodeMessage = String(current.message);
       }
       current = "cause" in current ? current.cause : undefined;
     } else {
-      messages.push(String(current));
-      break;
+      nodeMessage = String(current);
+      current = undefined;
     }
+    const hasCheck = /SQLITE_CONSTRAINT_CHECK/iu.test(nodeCode)
+      || /CHECK\s+constraint\s+failed/iu.test(nodeMessage);
+    const isMutationStatusCheck = /CHECK\s+constraint\s+failed:\s*(?:main\.)?(?:comment_mutations\b|status\s+IN\s*\(\s*'pending'\s*,\s*'completed'\s*\))/iu.test(nodeMessage);
+    if (hasCheck && isMutationStatusCheck) return true;
   }
-  const combinedCodes = codes.join("\n");
-  const combinedMessages = messages.join("\n");
-  const isCheckConstraint = /SQLITE_CONSTRAINT_CHECK/iu.test(combinedCodes)
-    || /CHECK\s+constraint\s+failed/iu.test(combinedMessages);
-  const isCommentMutationStatus = /comment_mutations|status\s+IN\s*\(\s*'pending'\s*,\s*'completed'\s*\)|\bpending\b.*\bcompleted\b/iu.test(combinedMessages);
-  return isCheckConstraint && isCommentMutationStatus;
+  return false;
 }
 
 export async function prepareCommentRatePolicies(context: RequestContext, user: UserRow): Promise<RateLimitPolicyResult[]> {

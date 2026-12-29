@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
@@ -289,4 +289,34 @@ test("manual rollback refuses to overwrite post-upgrade edits unless forced with
   await cleanSite.rollback(cleanBackup);
   assert.equal(await readFile(join(cleanSite.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
   await assert.rejects(access(join(cleanSite.project, "scripts/new-feature.mjs")), { code: "ENOENT" });
+
+  // Permission-only post-upgrade edit must also be protected and restored cleanly under --force.
+  const modeSite = await createUpdaterFixture(context);
+  await modeSite.update(["--apply"]);
+  const modeBackup = await modeSite.latestBackup();
+  const appPath = join(modeSite.project, "src/App.jsx");
+  await chmod(appPath, 0o755);
+  await assert.rejects(modeSite.rollback(modeBackup), /权限变更[\s\S]*src\/App\.jsx/u);
+  assert.equal((await stat(appPath)).mode & 0o777, 0o755);
+  await modeSite.rollback(modeBackup, ["--force"]);
+  assert.equal((await stat(appPath)).mode & 0o777, 0o644);
+
+  // Legacy backup without afterHash/afterMode is unverifiable and requires --force + snapshot.
+  const legacySite = await createUpdaterFixture(context);
+  await legacySite.update(["--apply"]);
+  const legacyBackup = await legacySite.latestBackup();
+  const legacyMetaPath = join(legacyBackup, "backup.json");
+  const legacyMeta = await readJson(legacyMetaPath);
+  await writeJson(legacyMetaPath, {
+    ...legacyMeta,
+    entries: legacyMeta.entries.map(({ afterHash: _hash, afterMode: _mode, ...entry }) => entry),
+  });
+  await put(legacySite.project, "src/App.jsx", "const version = 'legacy-edit';\n");
+  await assert.rejects(legacySite.rollback(legacyBackup), /缺少升级后校验哈希[\s\S]*src\/App\.jsx/u);
+  assert.equal(await readFile(join(legacySite.project, "src/App.jsx"), "utf8"), "const version = 'legacy-edit';\n");
+  await legacySite.rollback(legacyBackup, ["--force"]);
+  assert.equal(await readFile(join(legacySite.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  const legacyPreRollback = join(legacySite.project, ".fonscape-update", "pre-rollback");
+  const [legacySnapshot] = await readdir(legacyPreRollback);
+  assert.equal(await readFile(join(legacyPreRollback, legacySnapshot, "files", "src/App.jsx"), "utf8"), "const version = 'legacy-edit';\n");
 });

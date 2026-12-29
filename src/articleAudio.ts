@@ -7,6 +7,7 @@ let primedAudioSrc = "";
 let playingAudio: HTMLAudioElement | null = null;
 const audioPool = new Set<HTMLAudioElement>();
 const globalMusicAudio = new WeakSet<HTMLAudioElement>();
+const ownershipRevokers = new WeakMap<HTMLAudioElement, () => void>();
 
 function createAudio(track: ArticleAudioTrack, owner: "article" | "music" = "article"): HTMLAudioElement {
   const audio = new Audio(track.src);
@@ -24,14 +25,25 @@ function acquireAudio(track: ArticleAudioTrack, owner: "article" | "music" = "ar
   return createAudio(track, owner);
 }
 
+function onAudioPreempted(audio: HTMLAudioElement, listener: () => void): void {
+  ownershipRevokers.set(audio, listener);
+}
+
+function isActiveAudio(audio: HTMLAudioElement): boolean {
+  return playingAudio === audio;
+}
+
 function activateAudio(audio: HTMLAudioElement): void {
   audioPool.forEach((item) => {
-    if (item !== audio && !item.paused) item.pause();
+    if (item === audio) return;
+    ownershipRevokers.get(item)?.();
+    if (!item.paused) item.pause();
   });
   playingAudio = audio;
 }
 
 function releaseAudio(audio: HTMLAudioElement): void {
+  ownershipRevokers.delete(audio);
   audio.pause();
   audio.currentTime = 0;
   audioPool.delete(audio);
@@ -68,4 +80,4 @@ export function primeArticleAudio(track: ArticleAudioTrack): void {
   primedAudio.play().catch(() => {});
 }
 
-export { acquireAudio, activateAudio, deactivateAudio, releaseAudio };
+export { acquireAudio, activateAudio, deactivateAudio, isActiveAudio, onAudioPreempted, releaseAudio };

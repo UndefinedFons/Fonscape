@@ -30,7 +30,6 @@ const ALERT_ICONS: Record<AlertType, PhosphorIcon> = {
 const MAX_MERMAID_SOURCE_LENGTH = 12000;
 const MAX_MERMAID_SVG_CACHE = 32;
 const MIN_LIGHTBOX_SCALE = 0.3;
-const MIN_FIT_SCALE = 0.01;
 const MAX_LIGHTBOX_SCALE = 4;
 const WIDE_MERMAID_THRESHOLD = 750;
 const INLINE_VIEWBOX_PADDING = 12;
@@ -324,6 +323,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
   const closeTimerRef = useRef<number | null>(null);
   const animateTimerRef = useRef<number | null>(null);
   const closingRef = useRef(false);
+  const isFittedRef = useRef(true);
   const metricsRef = useRef<ContentMetrics>({ ...parseSvgDimensions(svg), offsetX: 0, offsetY: 0 });
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragRef = useRef<{ x: number; y: number; tx: number; ty: number } | null>(null);
@@ -423,7 +423,8 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
     if (!viewW || !viewH) return { scale: 1, x: 0, y: 0 };
     const padX = viewW < 640 ? 28 : 64;
     const padY = viewH < 540 ? 28 : 48;
-    const scale = clamp(Math.min((viewW - padX) / metrics.width, (viewH - padY) / metrics.height), MIN_FIT_SCALE, 1.35);
+    const rawScale = Math.min((viewW - padX) / metrics.width, (viewH - padY) / metrics.height);
+    const scale = Number.isFinite(rawScale) && rawScale > 0 ? Math.min(rawScale, 1.35) : 1;
     return {
       scale,
       x: metrics.offsetX * scale,
@@ -433,6 +434,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
 
   const resetToFit = useCallback((animate = false) => {
     const fit = computeFitView();
+    isFittedRef.current = true;
     setFitView(fit);
     if (animate) triggerViewTransition();
     else cancelViewTransition();
@@ -440,6 +442,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
   }, [cancelViewTransition, clampView, computeFitView, triggerViewTransition]);
 
   const zoomAt = useCallback((nextScaleRaw: number, clientX?: number, clientY?: number, animate = false) => {
+    isFittedRef.current = false;
     const nextScale = clamp(nextScaleRaw, minScaleRef.current, MAX_LIGHTBOX_SCALE);
     const viewport = viewportRef.current;
     const current = viewRef.current;
@@ -476,8 +479,17 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
     const frame = window.requestAnimationFrame(() => resetToFit(false));
     const viewport = viewportRef.current;
     const handleResize = () => {
-      setFitView(computeFitView());
-      setView((current) => clampView(current));
+      const nextFit = computeFitView();
+      setFitView(nextFit);
+      if (isFittedRef.current) {
+        setView(clampView(nextFit));
+        return;
+      }
+      const nextMin = Math.min(MIN_LIGHTBOX_SCALE, nextFit.scale);
+      setView((current) => clampView({
+        ...current,
+        scale: Math.max(current.scale, nextMin),
+      }));
     };
     window.addEventListener("resize", handleResize);
     const observer = viewport && typeof ResizeObserver !== "undefined"
@@ -571,6 +583,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
       const ox = pinch.mx - (rect.left + rect.width / 2);
       const oy = pinch.my - (rect.top + rect.height / 2);
       const ratio = pinch.scale > 0 ? nextScale / pinch.scale : 1;
+      isFittedRef.current = false;
       setView(clampView({
         scale: nextScale,
         x: ox - (ox - pinch.tx) * ratio + (mx - pinch.mx),
@@ -581,6 +594,9 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
       const rawX = drag.tx + (event.clientX - drag.x);
       const rawY = drag.ty + (event.clientY - drag.y);
       const clamped = clampView({ scale: viewRef.current.scale, x: rawX, y: rawY });
+      if (clamped.x !== viewRef.current.x || clamped.y !== viewRef.current.y) {
+        isFittedRef.current = false;
+      }
       if (clamped.x !== rawX) {
         drag.tx = clamped.x;
         drag.x = event.clientX;
@@ -617,7 +633,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
     }
   };
 
-  const zoomPercent = Math.round(view.scale * 100);
+  const zoomLabel = view.scale > 0 && view.scale < 0.005 ? "<1%" : `${Math.max(1, Math.round(view.scale * 100))}%`;
 
   return createPortal(
     <div
@@ -664,7 +680,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
               onClick={() => zoomAt(1, undefined, undefined, true)}
               aria-label="重置为 100%"
             >
-              {zoomPercent}%
+              {zoomLabel}
             </button>
             <button type="button" onClick={() => zoomAt(viewRef.current.scale * 1.25, undefined, undefined, true)} disabled={view.scale >= MAX_LIGHTBOX_SCALE - 0.01} aria-label="放大">
               <Plus size={15} weight="bold" aria-hidden="true" />

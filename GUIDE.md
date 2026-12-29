@@ -552,7 +552,13 @@ pnpm fonscape update --to <目标版本> --reconcile-theme --apply
 pnpm fonscape update --rollback .fonscape-update/backups/<备份目录>
 ```
 
-文件回滚不会撤销数据库迁移。
+为避免覆盖升级后的改动，手动回滚在检测到文件内容或权限变化、或遇到缺少升级后校验哈希（`afterHash`）的旧备份时会停止并列出受影响文件。请先提交或备份这些文件；确认需要覆盖恢复时，追加 `--force` 参数，Updater 会在回滚前先把受保护文件另存到 `.fonscape-update/pre-rollback/`：
+
+```bash
+pnpm fonscape update --rollback .fonscape-update/backups/<备份目录> --force
+```
+
+写入中断时的自动恢复不受此限制。文件回滚不会撤销数据库迁移。
 
 </details>
 

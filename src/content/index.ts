@@ -68,6 +68,32 @@ function isHtmlContentType(contentType: string | null): boolean {
   return /\b(?:text\/html|application\/xhtml\+xml)\b/iu.test(contentType || "");
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isValidCollectionEntry(type: string, entry: unknown): boolean {
+  if (!isPlainRecord(entry) || !isNonEmptyString(entry.slug)) return false;
+  if (type === "poem") return typeof entry.title === "string" && Array.isArray(entry.previewLines);
+  if (type === "music") return isNonEmptyString(entry.section);
+  if (type === "post") return typeof entry.title === "string";
+  return entry.title === undefined || typeof entry.title === "string";
+}
+
+function isValidIndexEntry(entry: unknown): boolean {
+  if (!isPlainRecord(entry)) return false;
+  return isNonEmptyString(entry.key) || isNonEmptyString(entry.slug);
+}
+
+function isValidFeaturedEntry(entry: unknown): boolean {
+  if (!isPlainRecord(entry) || !isNonEmptyString(entry.slug)) return false;
+  return entry.title === undefined || typeof entry.title === "string";
+}
+
 export function clearFailedContentRequests(): void {
   for (const evict of [...failedRequests.values()]) evict();
 }
@@ -152,7 +178,9 @@ export function loadCollectionPageChunk<T extends string>(type: T, index: number
   const key = `${type}:${index}`;
   return cachedRequest(pageRequests, key, () => fetchJson<CollectionMetadata<T>[]>(pathFor("pages", type, index), `${type} 内容分块`)
     .then((value) => {
-      if (!Array.isArray(value)) throw new ContentLoadError(`${type} 内容分块格式无效。`, "invalid");
+      if (!Array.isArray(value) || value.some((entry) => !isValidCollectionEntry(type, entry))) {
+        throw new ContentLoadError(`${type} 内容分块格式无效。`, "invalid");
+      }
       value.forEach((entry) => registerResponsiveImages(entry?.responsiveImages));
       return Object.freeze(value.map((entry) => Object.freeze({ ...entry }) as CollectionMetadata<T>));
     }));
@@ -172,7 +200,9 @@ function loadIndex<T>(type: string, kind: string, count: number, cache: Map<stri
   return cachedRequest(cache, type, () => Promise.all(
     Array.from({ length: count }, (_, index) => fetchJson<T[]>(pathFor(kind, type, index), `${type} ${kind} 索引`)),
   ).then((chunks) => {
-    if (chunks.some((chunk) => !Array.isArray(chunk))) throw new ContentLoadError(`${type} ${kind} 索引格式无效。`, "invalid");
+    if (chunks.some((chunk) => !Array.isArray(chunk) || chunk.some((entry) => !isValidIndexEntry(entry)))) {
+      throw new ContentLoadError(`${type} ${kind} 索引格式无效。`, "invalid");
+    }
     return Object.freeze(chunks.flat().map((entry) => Object.freeze({ ...entry })));
   }));
 }
@@ -264,7 +294,9 @@ export function loadFeaturedChunk<T extends string>(type: T, index: number): Pro
   const key = `${type}:${index}`;
   return cachedRequest(featuredRequests, key, () => fetchJson<CollectionMetadata<T>[]>(pathFor("featured", type, index), `${type} 置顶内容`)
     .then((value) => {
-      if (!Array.isArray(value)) throw new ContentLoadError(`${type} 置顶内容格式无效。`, "invalid");
+      if (!Array.isArray(value) || value.some((entry) => !isValidFeaturedEntry(entry))) {
+        throw new ContentLoadError(`${type} 置顶内容格式无效。`, "invalid");
+      }
       value.forEach((entry) => registerResponsiveImages(entry?.responsiveImages));
       return Object.freeze(value.map((entry) => Object.freeze({ ...entry }) as CollectionMetadata<T>));
     }));

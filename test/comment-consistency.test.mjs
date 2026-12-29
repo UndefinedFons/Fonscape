@@ -130,6 +130,8 @@ test("D1-shaped CHECK constraint rollback errors classify accurately without mas
   assert.equal(isCommentMutationRollback(new Error("D1_ERROR: batch failed", { cause: new Error("CHECK constraint failed: comment_mutations") })), true);
   assert.equal(isCommentMutationRollback(new Error("D1_ERROR: UNIQUE constraint failed: comment_mutations.claim_token: SQLITE_CONSTRAINT")), false);
   assert.equal(isCommentMutationRollback(new Error("D1_ERROR: CHECK constraint failed: role IN ('member', 'admin'): SQLITE_CONSTRAINT")), false);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: CHECK constraint failed: status IN ('active', 'banned'): SQLITE_CONSTRAINT")), false);
+  assert.equal(isCommentMutationRollback(new Error("D1_ERROR: failed to batch comment_mutations", { cause: new Error("CHECK constraint failed: comments_created >= 0") })), false);
   assert.equal(isCommentMutationRollback(new Error("D1_ERROR: no such table: comment_mutations")), false);
 
   const { client, db } = await migratedDatabase();

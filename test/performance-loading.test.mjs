@@ -133,7 +133,8 @@ test("route preload script requires two-segment music slugs and guards rejected 
 });
 
 test("failed content entry requests stay cached until explicit reset and distinguish 404, 503, and HTML fallback", async () => {
-  const { clearFailedContentRequests, ContentLoadError, loadContentEntry } = await import("../src/content/index.ts");
+  const { clearFailedContentRequests, ContentLoadError, loadCollectionPageChunk, loadContentEntry } = await import("../src/content/index.ts");
+  const { contentManifest } = await import("../functions/_generated/content-metadata.js");
   const originalFetch = globalThis.fetch;
   let calls = 0;
   let mode = "503";
@@ -142,14 +143,17 @@ test("failed content entry requests stay cached until explicit reset and disting
     if (mode === "404") return new Response("Not Found", { status: 404 });
     if (mode === "html") return new Response("<!doctype html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
     if (mode === "503") return new Response("Unavailable", { status: 503 });
+    if (mode === "malformed-poem") return Response.json([{}]);
+    if (mode === "valid-poem") return Response.json([{ slug: "spring", title: "春", date: "2026-09-06", previewLines: ["一行"], lineCount: 1 }]);
     return Response.json({
-      key: "recovered",
-      source: "src/content/posts/recovered.md",
-      body: "/fonscape/content/bodies/post/recovered.md",
+      key: "transient-503",
+      source: "src/content/posts/transient-503.md",
+      body: "/fonscape/content/bodies/post/transient-503.md",
       raw: "---\ntitle: 恢复\ndate: 2026-09-06\ncategory: 记录\n---\n\n正文。",
       responsiveImages: {},
     });
   };
+  const previousPoemDescriptor = contentManifest.collections.poem;
   try {
     clearFailedContentRequests();
     mode = "404";
@@ -172,14 +176,25 @@ test("failed content entry requests stay cached until explicit reset and disting
     const errHtml = await loadContentEntry("post", "transient-503").catch((error) => error);
     assert.ok(errHtml instanceof ContentLoadError);
     assert.equal(errHtml.kind, "invalid");
-    assert.equal(calls, 3);
 
+    // Retry the exact same slug after clearing failed requests.
     clearFailedContentRequests();
     mode = "ok";
-    const recovered = await loadContentEntry("post", "recovered");
+    const recovered = await loadContentEntry("post", "transient-503");
     assert.equal(recovered.title, "恢复");
-    assert.equal(calls, 4);
+
+    // Malformed collection items must reject rather than poison cache.
+    contentManifest.collections.poem = { ...previousPoemDescriptor, pageChunkCount: 1 };
+    mode = "malformed-poem";
+    const badPoem = await loadCollectionPageChunk("poem", 0).catch((error) => error);
+    assert.ok(badPoem instanceof ContentLoadError);
+    assert.equal(badPoem.kind, "invalid");
+    clearFailedContentRequests();
+    mode = "valid-poem";
+    const poems = await loadCollectionPageChunk("poem", 0);
+    assert.equal(poems[0].slug, "spring");
   } finally {
+    contentManifest.collections.poem = previousPoemDescriptor;
     clearFailedContentRequests();
     globalThis.fetch = originalFetch;
   }

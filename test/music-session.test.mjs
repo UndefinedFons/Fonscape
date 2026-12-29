@@ -236,3 +236,37 @@ test("source retry respects pause intent, avoids interrupting article audio, and
     globalThis.fetch = previousFetch;
   }
 });
+
+test("deferred pause event after article audio preemption cannot let music retry steal focus", async () => {
+  const previousAudio = globalThis.Audio;
+  const previousFetch = globalThis.fetch;
+  const timers = [];
+  class DeferredPauseAudio extends AudioFixture {
+    pause() {
+      this.paused = true;
+      timers.push(setTimeout(() => this.emit("pause"), 20));
+    }
+  }
+  globalThis.Audio = DeferredPauseAudio;
+  globalThis.fetch = async (url) => new Response(JSON.stringify(
+    String(url).startsWith("/lyrics/") ? { lyric: "", translation: "" } : { tracks: tracks("10", 1), truncated: false },
+  ), { headers: { "Content-Type": "application/json" } });
+  const session = createMusicSession();
+  try {
+    await session.load(entry("10"));
+    const musicAudio = AudioFixture.instances.at(-1);
+    primeArticleAudio({ src: "/article-deferred.mp3" });
+    const articleAudio = AudioFixture.instances.at(-1);
+    // Emit error synchronously before the browser's queued pause event fires.
+    musicAudio.emit("error");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(articleAudio.paused, false, "article accompaniment must retain ownership");
+    assert.equal(session.getSnapshot().playing, false);
+  } finally {
+    timers.forEach((timer) => clearTimeout(timer));
+    session.stop();
+    stopArticleAudio();
+    globalThis.Audio = previousAudio;
+    globalThis.fetch = previousFetch;
+  }
+});
