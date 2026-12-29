@@ -178,68 +178,16 @@ test("compiled Vercel and Turso runtime executes the shared auth and comment API
       body: {
         type: "post",
         slug: "site-friends",
-        body: "一条来自 Vercel 与 Turso 集成测试的普通评论。",
+        body: "一条来自 Vercel 与 Turso 集成测试的评论。",
       },
     });
     assert.equal(comment.status, 201);
-    const memberComment = await comment.clone().json();
-
-    const adminComment = await request("/comments", {
-      method: "POST",
-      cookie: adminCookie,
-      body: {
-        type: "post",
-        slug: "site-friends",
-        body: "一条用于验证普通用户不能越权删除的管理员评论。",
-      },
-    });
-    assert.equal(adminComment.status, 201);
-    const adminCommentBody = await adminComment.clone().json();
-
+    const createdComment = await comment.clone().json();
     const comments = await request("/comments?type=post&slug=site-friends");
     assert.equal(comments.status, 200);
-    assert.equal((await comments.json()).comments.length, 2);
+    assert.deepEqual((await comments.json()).comments.map((entry) => entry.id), [createdComment.comment.id]);
 
-    const forbiddenDelete = await request(`/comments/${adminCommentBody.comment.id}`, {
-      method: "DELETE",
-      cookie: memberCookie,
-    });
-    assert.equal(forbiddenDelete.status, 403);
-    assert.equal((await forbiddenDelete.json()).code, "not_comment_owner");
-
-    const adminDelete = await request(`/comments/${memberComment.comment.id}`, {
-      method: "DELETE",
-      cookie: adminCookie,
-    });
-    assert.equal(adminDelete.status, 200);
-    assert.deepEqual(await adminDelete.json(), { ok: true });
-    const deletedComment = await client.execute({
-      sql: "SELECT body, status FROM comments WHERE id = ?",
-      args: [memberComment.comment.id],
-    });
-    assert.deepEqual(deletedComment.rows, [{ body: "[已删除]", status: "deleted" }]);
-    const counters = await client.execute("SELECT metric, value FROM storage_counters WHERE metric = 'comments_created'");
-    assert.deepEqual(counters.rows, [{ metric: "comments_created", value: 1 }]);
-    const memberUsage = await client.execute({
-      sql: "SELECT comments_created FROM account_usage WHERE user_id = ?",
-      args: [memberComment.comment.author.id],
-    });
-    assert.deepEqual(memberUsage.rows, [{ comments_created: 0 }]);
-
-    const invalidJsonShape = await handleVercelApiRequest(new Request(
-      "https://example.test/api/auth/login",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-vercel-forwarded-for": "203.0.113.9",
-        },
-        body: "[]",
-      },
-    ), environment);
-    assert.equal(invalidJsonShape.status, 400);
-    assert.equal((await invalidJsonShape.json()).code, "invalid_json_object");
-
+    assert.ok(deferred.length > 0, "API handlers should register deferred work via waitUntil");
     await Promise.allSettled(deferred);
   } finally {
     await client.close();

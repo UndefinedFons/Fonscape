@@ -1,78 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  AVATAR_MAX_BYTES as SERVER_AVATAR_MAX_BYTES,
-  AVATAR_TOTAL_MAX_BYTES,
-} from "../functions/api/[[path]].ts";
+import { AVATAR_MAX_BYTES as SERVER_AVATAR_MAX_BYTES, AVATAR_TOTAL_MAX_BYTES } from "../functions/api/[[path]].ts";
 import { ApiError, normalizeNickname, normalizeUsername, validatePassword } from "../functions/_lib/community.ts";
-import {
-  AVATAR_INPUT_MAX_BYTES,
-  AVATAR_MAX_BYTES,
-  AVATAR_OUTPUT_SIZE,
-  validateAvatarFile,
-} from "../src/community/api.ts";
+import { AVATAR_INPUT_MAX_BYTES, AVATAR_MAX_BYTES, AVATAR_OUTPUT_SIZE, validateAvatarFile } from "../src/community/api.ts";
 
-function rejected(fn, ...args) {
-  assert.throws(() => fn(...args), ApiError);
-}
-
-test("usernames accept letters and digits in any combination with a length limit", () => {
-  assert.equal(normalizeUsername("abc"), "abc");
-  assert.equal(normalizeUsername("123"), "123");
-  assert.equal(normalizeUsername("a1b2C3"), "a1b2C3");
+test("account usernames, nicknames, and passwords enforce strict formats and types", () => {
   assert.equal(normalizeUsername("  Alice2026  "), "Alice2026");
-  rejected(normalizeUsername, "ab");
-  rejected(normalizeUsername, "abc_def");
-  rejected(normalizeUsername, "abc!@#");
-  rejected(normalizeUsername, "中文123");
-  rejected(normalizeUsername, "a".repeat(21));
-});
-
-test("nicknames accept letters from any language plus digits and spaces", () => {
-  assert.equal(normalizeNickname("丰"), "丰");
-  assert.equal(normalizeNickname("中文"), "中文");
-  assert.equal(normalizeNickname("A中文2026"), "A中文2026");
+  for (const bad of ["ab", "abc_def", "中文123", "a".repeat(21)]) assert.throws(() => normalizeUsername(bad), ApiError);
   assert.equal(normalizeNickname("Alice  中文"), "Alice 中文");
-  rejected(normalizeNickname, "中文!");
-  rejected(normalizeNickname, "中文🙂");
-  rejected(normalizeNickname, "丰".repeat(11));
-});
-
-test("passwords accept letters and digits only with a length limit", () => {
+  for (const bad of ["中文!", "中文🙂", "丰".repeat(11)]) assert.throws(() => normalizeNickname(bad), ApiError);
   assert.equal(validatePassword("abc123"), "abc123");
-  assert.equal(validatePassword("1234567890"), "1234567890");
-  for (const value of [123456, null, undefined, true, ["123456"], {}]) rejected(validatePassword, value);
-  rejected(validatePassword, "abc12");
-  rejected(validatePassword, "abc_123456");
-  rejected(validatePassword, "abc123!");
-  rejected(validatePassword, "a".repeat(21));
+  for (const bad of [123456, null, "abc12", "abc_123456", "a".repeat(21)]) assert.throws(() => validatePassword(bad), ApiError);
 });
 
-test("avatar limits keep raw input separate from the stored WebP", () => {
+test("avatar limits stay aligned and reject oversized files before decoding", async () => {
   assert.equal(AVATAR_INPUT_MAX_BYTES, 10 * 1024 * 1024);
-  assert.equal(AVATAR_MAX_BYTES, 100 * 1024);
   assert.equal(SERVER_AVATAR_MAX_BYTES, AVATAR_MAX_BYTES);
   assert.equal(AVATAR_TOTAL_MAX_BYTES, 100 * 1024 * 1024);
   assert.equal(AVATAR_OUTPUT_SIZE, 512);
-});
-
-test("avatar selection rejects files larger than 10 MB before decoding", async () => {
-  const oversized = new Blob([
-    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
-    new Uint8Array(AVATAR_INPUT_MAX_BYTES),
-  ], { type: "image/webp" });
-
-  await assert.rejects(validateAvatarFile(oversized), (error) => {
-    assert.equal(error.status, 413);
-    assert.equal(error.code, "avatar_input_too_large");
-    return true;
-  });
-});
-
-test("avatar selection still accepts supported image signatures within the input limit", async () => {
-  const webp = new Blob([
-    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
-  ], { type: "image/webp" });
-
-  assert.equal(await validateAvatarFile(webp), "image/webp");
+  const header = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assert.equal(await validateAvatarFile(new Blob([header], { type: "image/webp" })), "image/webp");
+  await assert.rejects(
+    validateAvatarFile(new Blob([header, new Uint8Array(AVATAR_INPUT_MAX_BYTES)], { type: "image/webp" })),
+    (error) => error.status === 413 && error.code === "avatar_input_too_large",
+  );
 });

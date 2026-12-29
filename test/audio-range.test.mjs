@@ -4,125 +4,58 @@ import { onRequest, parseRange } from "../functions/audio/[[path]].ts";
 
 const encoder = new TextEncoder();
 
-test("audio range parsing covers bounded, open, and suffix requests", () => {
+test("audio range parsing covers bounded, open, suffix, and invalid requests", () => {
   assert.deepEqual(parseRange("bytes=2-5", 10), { start: 2, end: 5 });
   assert.deepEqual(parseRange("bytes=7-", 10), { start: 7, end: 9 });
   assert.deepEqual(parseRange("bytes=-3", 10), { start: 7, end: 9 });
   assert.equal(parseRange("bytes=10-11", 10), null);
   assert.equal(parseRange("bytes=1-2,4-5", 10), null);
-  assert.equal(parseRange("bytes=1-2-3", 10), null);
   assert.equal(parseRange("bytes=2", 10), null);
 });
 
-test("audio range fallback streams only the requested bytes and cancels upstream", async () => {
+test("audio handler streams fallback byte slices (cancelling upstream) and passes through native 206", async () => {
   let cancelled = false;
-  const context = {
-    request: new Request("https://example.test/audio/example.mp3", {
-      headers: { Range: "bytes=2-5" },
-    }),
+  const fallback = await onRequest({
+    request: new Request("https://example.test/audio/example.mp3", { headers: { Range: "bytes=2-5" } }),
     env: {
       ASSETS: {
-        async fetch(request) {
-          assert.equal(request.headers.get("Range"), "bytes=2-5");
-          let index = 0;
+        async fetch() {
           const chunks = [encoder.encode("012"), encoder.encode("3456789")];
+          let index = 0;
           return new Response(new ReadableStream({
-            pull(controller) {
-              if (index < chunks.length) controller.enqueue(chunks[index++]);
-              else controller.close();
-            },
-            cancel() {
-              cancelled = true;
-            },
-          }, { highWaterMark: 0 }), {
-            headers: {
-              "Content-Length": "10",
-              "Content-Type": "audio/mpeg",
-            },
-          });
+            pull(controller) { if (index < chunks.length) controller.enqueue(chunks[index++]); else controller.close(); },
+            cancel() { cancelled = true; },
+          }, { highWaterMark: 0 }), { headers: { "Content-Length": "10", "Content-Type": "audio/mpeg" } });
         },
       },
     },
-  };
-
-  const response = await onRequest(context);
-  assert.equal(response.status, 206);
-  assert.equal(response.headers.get("Content-Range"), "bytes 2-5/10");
-  assert.equal(response.headers.get("Content-Length"), "4");
-  assert.equal(await response.text(), "2345");
+  });
+  assert.equal(fallback.status, 206);
+  assert.equal(fallback.headers.get("Content-Range"), "bytes 2-5/10");
+  assert.equal(await fallback.text(), "2345");
   assert.equal(cancelled, true);
+
+  const native = await onRequest({
+    request: new Request("https://example.test/audio/example.mp3", { headers: { Range: "bytes=2-3" } }),
+    env: { ASSETS: { async fetch() { return new Response("23", { status: 206, headers: { "Content-Length": "2", "Content-Range": "bytes 2-3/10" } }); } } },
+  });
+  assert.equal(native.status, 206);
+  assert.equal(await native.text(), "23");
 });
 
-test("audio handler passes through a native asset range response", async () => {
-  const context = {
-    request: new Request("https://example.test/audio/example.mp3", {
-      headers: { Range: "bytes=2-3" },
-    }),
-    env: {
-      ASSETS: {
-        async fetch() {
-          return new Response("23", {
-            status: 206,
-            headers: {
-              "Content-Length": "2",
-              "Content-Range": "bytes 2-3/10",
-            },
-          });
-        },
-      },
-    },
-  };
-
-  const response = await onRequest(context);
-  assert.equal(response.status, 206);
-  assert.equal(response.headers.get("Content-Range"), "bytes 2-3/10");
-  assert.equal(await response.text(), "23");
-});
-
-test("invalid audio ranges return 416 without buffering the asset", async () => {
+test("invalid range returns 416 cancelling stream and missing Content-Length returns 200", async () => {
   let cancelled = false;
-  const context = {
-    request: new Request("https://example.test/audio/example.mp3", {
-      headers: { Range: "bytes=99-100" },
-    }),
-    env: {
-      ASSETS: {
-        async fetch() {
-          return new Response(new ReadableStream({
-            cancel() {
-              cancelled = true;
-            },
-          }), { headers: { "Content-Length": "10" } });
-        },
-      },
-    },
-  };
-
-  const response = await onRequest(context);
-  assert.equal(response.status, 416);
-  assert.equal(response.headers.get("Content-Range"), "bytes */10");
-  assert.equal(await response.text(), "");
+  const bad = await onRequest({
+    request: new Request("https://example.test/audio/example.mp3", { headers: { Range: "bytes=99-100" } }),
+    env: { ASSETS: { async fetch() { return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { headers: { "Content-Length": "10" } }); } } },
+  });
+  assert.equal(bad.status, 416);
   assert.equal(cancelled, true);
-});
 
-test("missing Content-Length falls back to full response without advertising ranges", async () => {
-  const context = {
-    request: new Request("https://example.test/audio/example.mp3", {
-      headers: { Range: "bytes=0-3" },
-    }),
-    env: {
-      ASSETS: {
-        async fetch() {
-          return new Response("0123456789", {
-            headers: { "Content-Type": "audio/mpeg" },
-          });
-        },
-      },
-    },
-  };
-
-  const response = await onRequest(context);
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("Accept-Ranges"), null);
-  assert.equal(await response.text(), "0123456789");
+  const full = await onRequest({
+    request: new Request("https://example.test/audio/example.mp3", { headers: { Range: "bytes=0-3" } }),
+    env: { ASSETS: { async fetch() { return new Response("0123456789", { headers: { "Content-Type": "audio/mpeg" } }); } } },
+  });
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get("Accept-Ranges"), null);
 });

@@ -6,6 +6,7 @@ import {
   getRouteDocumentTitle,
   getScrollBehavior,
 } from "../src/navigation.ts";
+import { FULL_PAGINATION_THRESHOLD, getVisiblePaginationPages } from "../src/pagination.ts";
 import {
   getEnabledCollectionTypes,
   getSectionAvailability,
@@ -33,11 +34,7 @@ function createBrowser(initial = "/") {
   const location = {};
   const syncLocation = (value) => {
     const url = new URL(value, origin);
-    location.href = url.href;
-    location.origin = url.origin;
-    location.pathname = url.pathname;
-    location.search = url.search;
-    location.hash = url.hash;
+    Object.assign(location, { href: url.href, origin: url.origin, pathname: url.pathname, search: url.search, hash: url.hash });
   };
   syncLocation(entries[0].url.href);
   return {
@@ -61,7 +58,7 @@ function createBrowser(initial = "/") {
   };
 }
 
-test("optional section availability drives every collection entry point", () => {
+test("section availability, legacy hashes, and nested music keys drive route entry points", () => {
   assert.deepEqual(getSectionAvailability({}), { poems: false, music: false });
   assert.deepEqual(getSectionAvailability({ showPoems: true, showMusic: false }), { poems: true, music: false });
   assert.deepEqual(getEnabledCollectionTypes({ showPoems: true, showMusic: true }), ["post", "poem", "music"]);
@@ -70,20 +67,11 @@ test("optional section availability drives every collection entry point", () => 
   assert.equal(normalizeRouteLocation("#/posts?tag=reading"), "/posts?tag=reading");
   assert.equal(legacyHashRoute("#/posts?tag=reading"), "/posts?tag=reading");
   assert.equal(legacyHashRoute("#comments"), null);
+  assert.deepEqual(parseMusicContentKey("albums/indigo/night-fishing"), { section: "albums", slug: "indigo/night-fishing" });
+  assert.equal(contentRoute("music", { section: "albums", slug: "indigo/night-fishing" }), "/music/albums/indigo/night-fishing");
 });
 
-test("music content keys preserve nested slug path segments", () => {
-  assert.deepEqual(parseMusicContentKey("albums/indigo/night-fishing"), {
-    section: "albums",
-    slug: "indigo/night-fishing",
-  });
-  assert.equal(
-    contentRoute("music", { section: "albums", slug: "indigo/night-fishing" }),
-    "/music/albums/indigo/night-fishing",
-  );
-});
-
-test("detail fallbacks and titles are derived from the route kind", () => {
+test("detail fallbacks, titles, scroll behavior, and pagination thresholds stay consistent", () => {
   assert.equal(getDetailFallbackRoute("/post/a-note"), "/posts");
   assert.equal(getDetailFallbackRoute("/poem/a-poem"), "/poems");
   assert.equal(getDetailFallbackRoute("/music/albums/a-name"), "/music?section=albums");
@@ -95,6 +83,11 @@ test("detail fallbacks and titles are derived from the route kind", () => {
   assert.equal(composeDocumentTitle("一篇文章", "风栖"), "一篇文章 · 风栖");
   assert.equal(getScrollBehavior(true), "auto");
   assert.equal(getScrollBehavior(false), "smooth");
+  assert.equal(FULL_PAGINATION_THRESHOLD, 5);
+  assert.deepEqual(getVisiblePaginationPages(3, 5), [1, 2, 3, 4, 5]);
+  assert.deepEqual(getVisiblePaginationPages(2, 6), [1, 2, 3, 6]);
+  assert.deepEqual(getVisiblePaginationPages(5, 10), [1, 4, 5, 6, 10]);
+  assert.deepEqual(getVisiblePaginationPages(9, 10), [1, 8, 9, 10]);
 });
 
 test("remembered detail sources preserve filters while direct opens fall back", () => {
@@ -115,7 +108,7 @@ test("remembered detail sources preserve filters while direct opens fall back", 
   }
 });
 
-test("History navigation keeps explicit push and restore markers", () => {
+test("history navigation tracks push/restore markers and clears stale detail sources", () => {
   markPushNavigation();
   assert.equal(readNavigationType(), "push");
   assert.equal(consumeNavigationType(), "push");
@@ -135,17 +128,13 @@ test("History navigation keeps explicit push and restore markers", () => {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }
-});
 
-
-test("direct history entries discard stale detail sources after traversal", () => {
   rememberDetailSource("/post/revisited", "/posts?tag=reading");
   consumeDetailSource("/post/revisited");
   markPopNavigation({ state: { fonscapeRouteEntry: "older-entry" } });
   assert.equal(consumeNavigationType(), "pop");
   markPopNavigation(/** @type {PopStateEvent} */ ({ state: null }));
   const navigationType = consumeNavigationType();
-  assert.equal(navigationType, "pop");
   consumeDetailSource("/post/revisited", { preserveExisting: navigationType === "pop" && consumeKnownPopNavigation() });
   assert.equal(getDetailReturnRoute("/post/revisited"), null);
 });

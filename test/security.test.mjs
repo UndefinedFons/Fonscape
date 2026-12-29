@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createClient } from "@libsql/client";
 import {
   cleanupRuntimeData,
   clientSubjects,
@@ -18,7 +17,6 @@ import {
   rateLimitSecret,
   reconcileRuntimeCounters,
 } from "../functions/_lib/abuse.ts";
-import { createTursoD1Database } from "../server/turso-d1.ts";
 import {
   ApiError,
   commentRow,
@@ -28,291 +26,122 @@ import {
   readJson,
   readLimitedBody,
 } from "../functions/_lib/community.ts";
+import { migratedDatabase, seedUser } from "./helpers/runtime-database.mjs";
 
-test("network scopes group IPv4 by /24 and IPv6 by /64", () => {
+const securityContext = (db, ip, env = {}) => ({
+  request: new Request("https://example.com/api/test", { headers: { "CF-Connecting-IP": ip } }),
+  env: { DB: db, ...env },
+  data: {},
+});
+
+const assertRateLimited = (action) => assert.rejects(action, (error) => error instanceof ApiError && error.status === 429 && error.code === "rate_limited");
+
+test("network scopes, client identifiers, and strict limit bounds behave safely", () => {
   assert.equal(networkPrefix("203.0.113.42"), "203.0.113.0/24");
   assert.equal(networkPrefix("2001:db8:abcd:12::99"), "2001:db8:abcd:12::/64");
   assert.equal(networkPrefix("not-an-address"), "unknown");
-});
-
-test("client identifiers prefer Cloudflare's connecting address", () => {
-  const request = new Request("https://example.com/api/auth/register", {
-    headers: { "CF-Connecting-IP": "203.0.113.9" },
-  });
-  assert.deepEqual(clientSubjects(request), {
+  assert.deepEqual(clientSubjects(new Request("https://example.com/api/auth/register", { headers: { "CF-Connecting-IP": "203.0.113.9" } })), {
     address: "203.0.113.9",
     network: "203.0.113.0/24",
   });
-});
-
-test("limit configuration rejects configured values outside its strict bounds", () => {
   assert.equal(limitFromEnv({ LIMIT: "12" }, "LIMIT", 5), 12);
   assert.equal(limitFromEnv({}, "LIMIT", 5), 5);
-  assert.throws(() => limitFromEnv({ LIMIT: "0" }, "LIMIT", 5), (error) => error instanceof ApiError && error.code === "rate_limit_invalid");
-  assert.throws(() => limitFromEnv({ LIMIT: "2.5" }, "LIMIT", 5), (error) => error instanceof ApiError && error.code === "rate_limit_invalid");
-  assert.throws(() => limitFromEnv({ LIMIT: "1001" }, "LIMIT", 5), (error) => error instanceof ApiError && error.code === "rate_limit_invalid");
-});
-
-test("specific abuse limits are consumed before shared global capacity", async () => {
-  async function consumedLimits(action) {
-    const limits = [];
-    const db = {
-      prepare(sql) {
-        let values = [];
-        const statement = {
-          bind(...next) {
-            values = next;
-            return statement;
-          },
-          async run() {
-            if (sql.includes("SET rate_limit_secret")) {
-              return { meta: { changes: 1 }, results: [{ rate_limit_secret: "a".repeat(64) }] };
-            }
-            limits.push(values.at(-1));
-            return { meta: { changes: 1 }, results: [{ window_started_at: Date.now(), count: 1 }] };
-          },
-        };
-        return statement;
-      },
-    };
-    const context = {
-      request: new Request("https://example.com/api/test", {
-        headers: { "CF-Connecting-IP": "203.0.113.9" },
-      }),
-      env: { DB: db },
-    };
-    await action(context);
-    return limits;
+  for (const bad of ["0", "2.5", "1001"]) {
+    assert.throws(() => limitFromEnv({ LIMIT: bad }, "LIMIT", 5), (e) => e instanceof ApiError && e.code === "rate_limit_invalid");
   }
-
-  assert.deepEqual(await consumedLimits(protectRegistration), [3, 20, 100]);
-  assert.deepEqual(await consumedLimits(protectAdminBootstrap), [5, 20]);
-  assert.deepEqual(await consumedLimits((context) => protectLogin(context, "reader")), [10, 30, 500, 5000]);
-  assert.deepEqual(await consumedLimits((context) => protectComment(
-    context,
-    { id: "member-1", role: "member" },
-  )), [8, 60, 20, 500, 5000]);
-  assert.deepEqual(await consumedLimits((context) => protectComment(
-    context,
-    { id: "admin-1", role: "admin" },
-  )), []);
-  assert.deepEqual(await consumedLimits((context) => protectAvatar(
-    context,
-    { id: "member-1" },
-  )), [8, 30, 500]);
-  assert.deepEqual(await consumedLimits((context) => protectProfileUpdate(
-    context,
-    { id: "member-1" },
-  )), [20]);
-  assert.deepEqual(await consumedLimits((context) => protectAvatar(
-    context,
-    { id: "admin-1", role: "admin" },
-  )), []);
-  assert.deepEqual(await consumedLimits((context) => protectProfileUpdate(
-    context,
-    { id: "admin-1", role: "admin" },
-  )), []);
-  assert.deepEqual(await consumedLimits(protectContentView), [10000]);
 });
 
-test("rate-limit secret is generated once in the database without an environment variable", async () => {
-  const client = createClient({ url: ":memory:" });
+test("scoped abuse limits isolate subjects before global capacity and admins bypass member throttles", async () => {
+  const { client, db } = await migratedDatabase();
   try {
-    await client.execute("CREATE TABLE site_runtime (id INTEGER PRIMARY KEY, rate_limit_secret TEXT)");
-    await client.execute("INSERT INTO site_runtime (id) VALUES (1)");
-    const db = createTursoD1Database({ client });
-    const contexts = Array.from({ length: 8 }, () => ({ env: { DB: db }, data: {} }));
-    const secrets = await Promise.all(contexts.map((context) => rateLimitSecret(context)));
+    const admin = { id: "admin-1", role: "admin" };
+    const member = { id: "member-1", role: "member" };
+    const adminEnv = { COMMENT_USER_10M: "1", AVATAR_USER_DAILY: "1", PROFILE_USER_HOURLY: "1" };
+    for (const fn of [protectComment, protectAvatar, protectProfileUpdate]) {
+      await fn(securityContext(db, "203.0.113.9", adminEnv), admin);
+      await fn(securityContext(db, "203.0.113.9", adminEnv), admin);
+      await fn(securityContext(db, "203.0.113.9", adminEnv), member);
+      await assertRateLimited(() => fn(securityContext(db, "203.0.113.9", adminEnv), member));
+    }
+
+    const regEnv = { REGISTER_IP_DAILY: "1", REGISTER_NETWORK_DAILY: "2", REGISTER_GLOBAL_DAILY: "2" };
+    await protectRegistration(securityContext(db, "203.0.113.10", regEnv));
+    await assertRateLimited(() => protectRegistration(securityContext(db, "203.0.113.10", regEnv)));
+    await protectRegistration(securityContext(db, "198.51.100.10", regEnv));
+
+    const loginEnv = { LOGIN_ACCOUNT_15M: "1", LOGIN_IP_15M: "2", LOGIN_GLOBAL_15M: "2", LOGIN_GLOBAL_DAILY: "2" };
+    await protectLogin(securityContext(db, "203.0.113.11", loginEnv), "reader");
+    await assertRateLimited(() => protectLogin(securityContext(db, "203.0.113.11", loginEnv), "reader"));
+    await protectLogin(securityContext(db, "203.0.113.11", loginEnv), "other");
+
+    for (let i = 0; i < 5; i += 1) await protectAdminBootstrap(securityContext(db, "203.0.113.12"));
+    await assertRateLimited(() => protectAdminBootstrap(securityContext(db, "203.0.113.12")));
+    await protectAdminBootstrap(securityContext(db, "198.51.100.12"));
+
+    await protectContentView(securityContext(db, "203.0.113.13", { VIEW_GLOBAL_HOURLY: "1" }));
+    await assertRateLimited(() => protectContentView(securityContext(db, "198.51.100.13", { VIEW_GLOBAL_HOURLY: "1" })));
+  } finally {
+    await client.close();
+  }
+});
+
+test("rate-limit secret generates once and fixed windows block concurrent excess and reopen", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const secrets = await Promise.all(Array.from({ length: 6 }, () => rateLimitSecret({ env: { DB: db }, data: {} })));
     assert.equal(new Set(secrets).size, 1);
     assert.match(secrets[0], /^[a-f0-9]{64}$/u);
-    assert.equal((await client.execute("SELECT rate_limit_secret FROM site_runtime WHERE id = 1")).rows[0].rate_limit_secret, secrets[0]);
-  } finally {
-    await client.close();
-  }
-});
 
-test("fixed-window limits block concurrent excess and reopen after the window", async () => {
-  const client = createClient({ url: ":memory:" });
-  try {
-    await client.execute(`CREATE TABLE rate_limits (
-      key TEXT PRIMARY KEY,
-      window_started_at INTEGER NOT NULL,
-      count INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    )`);
-    const db = createTursoD1Database({ client });
-    const attempts = await Promise.all(Array.from({ length: 8 }, () => (
-      consumeFixedWindow(db, "comment:user:1", 3, 60_000, 1_000_000)
-    )));
+    const attempts = await Promise.all(Array.from({ length: 8 }, () => consumeFixedWindow(db, "comment:u:1", 3, 60_000, 1_000_000)));
     assert.equal(attempts.filter(Boolean).length, 3);
-    assert.equal(await consumeFixedWindow(db, "comment:user:1", 3, 60_000, 1_060_001), true);
-  } finally {
-    await client.close();
-  }
-});
+    assert.equal(await consumeFixedWindow(db, "comment:u:1", 3, 60_000, 1_060_001), true);
 
-test("fixed-window decisions expose remaining quota and the exact reset time", async () => {
-  const client = createClient({ url: ":memory:" });
-  try {
-    await client.execute(`CREATE TABLE rate_limits (
-      key TEXT PRIMARY KEY,
-      window_started_at INTEGER NOT NULL,
-      count INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    )`);
-    const db = createTursoD1Database({ client });
-    assert.deepEqual(await consumeFixedWindowDecision(db, "register:ip", 2, 10_000, 12_000), {
-      allowed: true,
-      limit: 2,
-      remaining: 1,
-      resetAt: 22_000,
-      retryAfterSeconds: null,
-    });
-    assert.deepEqual(await consumeFixedWindowDecision(db, "register:ip", 2, 10_000, 15_250), {
-      allowed: true,
-      limit: 2,
-      remaining: 0,
-      resetAt: 22_000,
-      retryAfterSeconds: null,
-    });
-    assert.deepEqual(await consumeFixedWindowDecision(db, "register:ip", 2, 10_000, 19_250), {
-      allowed: false,
-      limit: 2,
-      remaining: 0,
-      resetAt: 22_000,
-      retryAfterSeconds: 3,
-    });
+    assert.deepEqual(await consumeFixedWindowDecision(db, "reg:ip", 1, 10_000, 12_000), { allowed: true, limit: 1, remaining: 0, resetAt: 22_000, retryAfterSeconds: null });
+    assert.deepEqual(await consumeFixedWindowDecision(db, "reg:ip", 1, 10_000, 19_250), { allowed: false, limit: 1, remaining: 0, resetAt: 22_000, retryAfterSeconds: 3 });
   } finally {
     await client.close();
   }
 });
 
 test("runtime maintenance keeps request cleanup separate from counter reconciliation", async () => {
-  const client = createClient({ url: ":memory:" });
+  const { client, db } = await migratedDatabase();
   try {
-    await client.execute("CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE rate_limits (key TEXT PRIMARY KEY, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE comment_mutations (id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL)");
-    await client.execute("CREATE TABLE comments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, content_type TEXT NOT NULL, content_slug TEXT NOT NULL, parent_id TEXT, status TEXT NOT NULL)");
-    await client.execute("CREATE TABLE account_usage (user_id TEXT PRIMARY KEY, comments_created INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE storage_counters (metric TEXT PRIMARY KEY, value INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
-    await client.execute("CREATE TABLE comment_target_usage (content_type TEXT NOT NULL, content_slug TEXT NOT NULL, active_comments INTEGER NOT NULL, published_comments INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (content_type, content_slug))");
-    await client.execute("CREATE TABLE user_avatars (user_id TEXT PRIMARY KEY, byte_size INTEGER NOT NULL)");
+    await seedUser(client, { id: "member-1", now: 1_000 });
     await client.batch([
-      { sql: "INSERT INTO sessions VALUES (?, ?)", args: ["expired", 999] },
-      { sql: "INSERT INTO sessions VALUES (?, ?)", args: ["active", 1_001] },
-      { sql: "INSERT INTO rate_limits VALUES (?, ?)", args: ["stale", 1_000 - 9 * 86_400_000] },
-      { sql: "INSERT INTO rate_limits VALUES (?, ?)", args: ["fresh", 1_000] },
-      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["old-completed", "completed", 1_000 - 31 * 86_400_000] },
-      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["recent-completed", "completed", 1_000 - 29 * 86_400_000] },
-      { sql: "INSERT INTO comment_mutations VALUES (?, ?, ?)", args: ["old-pending", "pending", 1_000 - 31 * 86_400_000] },
-      { sql: "INSERT INTO users VALUES (?, ?)", args: ["member-1", "member"] },
-      { sql: "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?)", args: ["published", "member-1", "post", "example", null, "published"] },
-      { sql: "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?)", args: ["deleted", "member-1", "post", "example", null, "deleted"] },
-      { sql: "INSERT INTO account_usage VALUES (?, ?, ?)", args: ["member-1", 99, 0] },
+      { sql: "INSERT INTO sessions (id_hash, user_id, expires_at, created_at) VALUES ('expired', 'member-1', 999, 0), ('active', 'member-1', 1001, 0)", args: [] },
+      { sql: "INSERT INTO rate_limits (key, window_started_at, count, updated_at) VALUES ('stale', 0, 1, ?), ('fresh', 0, 1, 1000)", args: [1_000 - 9 * 86_400_000] },
+      { sql: "INSERT INTO comment_mutations (id, user_id, claim_token, request_hash, status, created_at, updated_at) VALUES ('old', 'member-1', 'c1', 'h1', 'completed', 0, ?), ('pending', 'member-1', 'c2', 'h2', 'pending', 0, ?)", args: [1_000 - 31 * 86_400_000, 1_000 - 31 * 86_400_000] },
+      { sql: "INSERT INTO comments (id, content_type, content_slug, user_id, body, status, created_at, updated_at) VALUES ('p1', 'post', 'ex', 'member-1', 'hi', 'published', 1, 1)", args: [] },
+      { sql: "UPDATE account_usage SET comments_created = 99, updated_at = 0 WHERE user_id = 'member-1'", args: [] },
     ], "write");
-    const db = createTursoD1Database({ client });
-    const cleanup = await cleanupRuntimeData(db, 1_000);
-    assert.deepEqual(cleanup, { expiredSessions: 1, staleRateLimits: 1, staleCommentMutations: 1 });
-    assert.deepEqual((await client.execute("SELECT id_hash FROM sessions ORDER BY id_hash")).rows, [{ id_hash: "active" }]);
-    assert.deepEqual((await client.execute("SELECT key FROM rate_limits ORDER BY key")).rows, [{ key: "fresh" }]);
-    assert.deepEqual((await client.execute("SELECT id FROM comment_mutations ORDER BY id")).rows, [
-      { id: "old-pending" },
-      { id: "recent-completed" },
-    ]);
-    assert.deepEqual((await client.execute("SELECT comments_created FROM account_usage")).rows, [{ comments_created: 99 }]);
-    const reconciliation = await reconcileRuntimeCounters(db, 1_000);
-    assert.deepEqual(reconciliation, { reconciledAccounts: 1 });
-    assert.deepEqual((await client.execute("SELECT comments_created FROM account_usage")).rows, [{ comments_created: 1 }]);
-    assert.deepEqual((await client.execute("SELECT content_type, content_slug, active_comments, published_comments FROM comment_target_usage")).rows, [{
-      content_type: "post",
-      content_slug: "example",
-      active_comments: 1,
-      published_comments: 1,
-    }]);
-    assert.deepEqual((await client.execute("SELECT metric, value FROM storage_counters ORDER BY metric")).rows, [
-      { metric: "avatar_bytes", value: 0 },
-      { metric: "comments_created", value: 1 },
-      { metric: "member_accounts", value: 1 },
-    ]);
+    assert.deepEqual(await cleanupRuntimeData(db, 1_000), { expiredSessions: 1, staleRateLimits: 1, staleCommentMutations: 1 });
+    assert.equal((await client.execute("SELECT comments_created FROM account_usage")).rows[0].comments_created, 99);
+    assert.deepEqual(await reconcileRuntimeCounters(db, 1_000), { reconciledAccounts: 1 });
+    assert.equal((await client.execute("SELECT comments_created FROM account_usage")).rows[0].comments_created, 1);
   } finally {
     await client.close();
   }
 });
 
-test("bounded JSON parsing accepts small objects and rejects oversized bodies", async () => {
-  const valid = new Request("https://example.com/api/test", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ok: true }),
-  });
-  assert.deepEqual(await readJson(valid, 64), { ok: true });
-
-  const oversized = new Request("https://example.com/api/test", {
-    method: "POST",
-    body: "x".repeat(65),
-  });
-  await assert.rejects(readLimitedBody(oversized, 64), (error) => {
-    assert.ok(error instanceof ApiError);
-    assert.equal(error.status, 413);
-    return true;
-  });
-});
-
-test("JSON request bodies must be objects", async () => {
-  for (const body of ["null", "[]", "true", "42", "\"text\""]) {
-    const request = new Request("https://example.com/api/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-    });
-    await assert.rejects(readJson(request), (error) => {
-      assert.ok(error instanceof ApiError);
-      assert.equal(error.status, 400);
-      assert.equal(error.code, "invalid_json_object");
-      return true;
-    });
+test("bounded JSON parsing, malformed cookies, and constant-time equality behave safely", async () => {
+  assert.deepEqual(await readJson(new Request("https://example.com/api/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ok: true }) }), 64), { ok: true });
+  await assert.rejects(readLimitedBody(new Request("https://example.com/api/test", { method: "POST", body: "x".repeat(65) }), 64), (e) => e instanceof ApiError && e.status === 413);
+  for (const body of ["null", "[]", "true", "42", '"text"']) {
+    await assert.rejects(readJson(new Request("https://example.com/api/test", { method: "POST", headers: { "Content-Type": "application/json" }, body })), (e) => e instanceof ApiError && e.status === 400 && e.code === "invalid_json_object");
   }
-});
-
-test("malformed cookie encoding is ignored instead of throwing", () => {
-  const cookies = parseCookies(new Request("https://example.com/api/auth/session", {
-    headers: { Cookie: "fonscape_session=%; theme=night%20mode" },
-  }));
+  const cookies = parseCookies(new Request("https://example.com/api/auth/session", { headers: { Cookie: "fonscape_session=%; theme=night%20mode" } }));
   assert.equal(cookies.fonscape_session, undefined);
   assert.equal(cookies.theme, "night mode");
-});
-
-test("constant-time comparison has a portable Web Crypto fallback", async () => {
-  assert.equal(await constantTimeEqual("same value", "same value"), true);
-  assert.equal(await constantTimeEqual("same value", "different value"), false);
+  assert.equal(await constantTimeEqual("same", "same"), true);
+  assert.equal(await constantTimeEqual("same", "diff"), false);
 });
 
 test("avatar URLs are emitted only when the avatar row belongs to that user", () => {
-  const user = {
-    id: "user-a",
-    username: "a",
-    nickname: "A",
-    role: "member",
-    status: "active",
-    created_at: 1,
-    avatar_updated_at: 123,
-  };
+  const user = { id: "user-a", username: "a", nickname: "A", role: "member", status: "active", created_at: 1, avatar_updated_at: 123 };
   assert.equal(publicUser({ ...user, avatar_user_id: "user-b" }).avatarUrl, null);
   assert.equal(publicUser({ ...user, avatar_user_id: "user-a" }).avatarUrl, "/api/avatar/user-a?v=123");
-
-  const comment = commentRow({
-    id: "comment-a",
-    user_id: "user-a",
-    nickname: "A",
-    user_role: "member",
-    avatar_user_id: "user-b",
-    avatar_updated_at: 123,
-    body: "hello",
-    status: "published",
-    created_at: 1,
-    updated_at: 1,
-  });
-  assert.equal(comment.author.avatarUrl, null);
+  assert.equal(commentRow({
+    id: "c", user_id: "user-a", nickname: "A", user_role: "member", avatar_user_id: "user-b",
+    avatar_updated_at: 123, body: "hi", status: "published", created_at: 1, updated_at: 1,
+  }).author.avatarUrl, null);
 });

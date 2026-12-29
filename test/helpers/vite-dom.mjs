@@ -1,6 +1,5 @@
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
-import { act } from "react";
 import { createServer } from "vite";
 
 const sourceRoot = new URL("../../", import.meta.url);
@@ -47,20 +46,4 @@ export function installJsdom(html = '<div id="root"></div>', options = {}, extra
       restoreGlobals();
     },
   };
-}
-
-export async function waitFor(assertion, timeout = 10000) {
-  const startedAt = Date.now();
-  let lastError;
-  while (Date.now() - startedAt < timeout) {
-    try {
-      return assertion();
-    } catch (error) {
-      lastError = error;
-    }
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-  }
-  throw lastError || new Error("Timed out while waiting for the expected DOM state.");
 }

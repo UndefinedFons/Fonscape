@@ -1,377 +1,125 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { onRequest } from "../functions/api/[[path]].ts";
+import { migratedDatabase, requestContext, seedUser } from "./helpers/runtime-database.mjs";
 
-const admin = Object.freeze({
-  id: "admin-1",
-  username: "admin",
-  nickname: "管理员",
-  role: "admin",
-  status: "active",
-  created_at: 1,
+const admin = Object.freeze({ id: "admin-1", username: "admin", nickname: "管理员", role: "admin", status: "active", created_at: 1 });
+const member = Object.freeze({ id: "member-1", username: "reader", nickname: "读者", role: "member", status: "active", created_at: 1 });
+const unexpectedDb = Object.freeze({
+  prepare() { throw new Error("unexpected DB query"); },
+  batch() { throw new Error("unexpected DB batch"); },
 });
 
-const member = Object.freeze({
-  id: "member-1",
-  username: "reader",
-  nickname: "读者",
-  role: "member",
-  status: "active",
-  created_at: 1,
-});
-
-function compactSql(value) {
-  return String(value).replace(/\s+/gu, " ").trim();
+async function seedComment(client, { id = "comment-1", userId = member.id, body = "一条留言", createdAt = Date.now() } = {}) {
+  await client.execute({
+    sql: "INSERT INTO comments (id, content_type, content_slug, user_id, body, status, created_at, updated_at) VALUES (?, 'post', 'site-about', ?, ?, 'published', ?, ?)",
+    args: [id, userId, body, createdAt, createdAt],
+  });
 }
 
-function createDb({ comment, profile, receivedComments = [], launchedAt = 1_700_000_000_000 } = {}) {
-  const state = { comment: comment ? { ...comment } : null, profile: profile ? { ...profile } : null };
-  const operations = [];
+test("protected writes report rate-limit quota and retry window when blocked", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const env = { VIEW_GLOBAL_HOURLY: "1" };
+    const first = requestContext({ path: ["content", "view"], method: "POST", db, env, body: { type: "post", slug: "site-about" } });
+    const firstRes = await onRequest(first);
+    await first.settle();
+    assert.equal(firstRes.status, 200);
+    assert.equal(firstRes.headers.get("RateLimit-Remaining"), "0");
 
-  function prepare(sql) {
-    const query = compactSql(sql);
-    let values = [];
-    const statement = {
-      query,
-      bind(...next) {
-        values = next;
-        return statement;
-      },
-      async first() {
-        operations.push({ kind: "first", query, values: [...values] });
-        if (query === "SELECT user_id, status FROM comments WHERE id = ? LIMIT 1") {
-          return state.comment ? { user_id: state.comment.user_id, status: state.comment.status } : null;
-        }
-        if (query.includes("WHERE u.id = ? AND u.status = 'active' LIMIT 1")) {
-          return state.profile?.id === values[0] ? { ...state.profile } : null;
-        }
-        if (query === "SELECT launched_at FROM site_runtime WHERE id = 1 LIMIT 1") {
-          return { launched_at: launchedAt };
-        }
-        return null;
-      },
-      async all() {
-        operations.push({ kind: "all", query, values: [...values] });
-        if (query.includes("WHERE c.user_id != ? AND c.parent_id IS NULL")) {
-          return { results: receivedComments.map((row) => ({ ...row })) };
-        }
-        return { results: [] };
-      },
-      async run() {
-        operations.push({ kind: "run", query, values: [...values] });
-        if (query.includes("SET rate_limit_secret")) {
-          return { meta: { changes: 1 }, results: [{ rate_limit_secret: "a".repeat(64) }] };
-        }
-        if (query.startsWith("INSERT INTO content_metrics") && query.endsWith("RETURNING views")) {
-          return { meta: { changes: 1 }, results: [{ views: 7 }] };
-        }
-        if (query.startsWith("UPDATE comments SET body = '[已删除]', status = 'deleted'")) {
-          if (state.comment?.status === "deleted") return { meta: { changes: 0 } };
-          state.comment = {
-            ...state.comment,
-            body: "[已删除]",
-            status: "deleted",
-            moderated_at: values[1],
-            moderated_by: values[2],
-          };
-        }
-        return { meta: { changes: 1 } };
-      },
-    };
-    return statement;
+    const blocked = requestContext({ path: ["content", "view"], method: "POST", db, env, body: { type: "post", slug: "site-about" } });
+    const blockedRes = await onRequest(blocked);
+    await blocked.settle();
+    assert.equal(blockedRes.status, 429);
+    assert.equal(blockedRes.headers.get("RateLimit-Limit"), "1");
+    assert.match(blockedRes.headers.get("Retry-After"), /^\d+$/u);
+  } finally {
+    await client.close();
   }
-
-  return {
-    state,
-    operations,
-    db: {
-      prepare,
-      async batch(statements) {
-        return Promise.all(statements.map((statement) => (
-          /^(?:INSERT|UPDATE|DELETE)\b/u.test(statement.query)
-            ? statement.run()
-            : statement.all()
-        )));
-      },
-    },
-  };
-}
-
-function createContext(options) {
-  const { path, method = "GET", db } = options;
-  const currentUser = Object.hasOwn(options, "currentUser") ? options.currentUser : admin;
-  const pending = [];
-  return {
-    request: new Request(`https://example.com/api/${path.join("/")}`, { method }),
-    env: { DB: db },
-    params: { path },
-    data: currentUser === undefined ? {} : { currentUser },
-    waitUntil(promise) {
-      pending.push(promise);
-    },
-    async settle() {
-      await Promise.all(pending);
-    },
-  };
-}
-
-test("malformed session cookies produce an anonymous response", async () => {
-  const fake = createDb();
-  const context = createContext({
-    path: ["auth", "session"],
-    currentUser: undefined,
-    db: fake.db,
-  });
-  context.request = new Request("https://example.com/api/auth/session", {
-    headers: { Cookie: "fonscape_session=%" },
-  });
-
-  const response = await onRequest(context);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { user: null });
 });
 
-test("site runtime exposes this installation's persisted launch time", async () => {
-  const launchedAt = 1_787_246_400_000;
-  const fake = createDb({ launchedAt });
-  const response = await onRequest(createContext({
-    path: ["site", "runtime"],
-    currentUser: undefined,
-    db: fake.db,
-  }));
+test("site runtime exposes launch time and public profile returns nickname with versioned avatar", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    await client.execute("UPDATE site_runtime SET launched_at = 1787246400000 WHERE id = 1");
+    const runtime = await onRequest(requestContext({ path: ["site", "runtime"], db }));
+    assert.deepEqual(await runtime.json(), { launchedAt: 1_787_246_400_000 });
 
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { launchedAt });
-  assert.equal(fake.operations.some((operation) => operation.query === "SELECT launched_at FROM site_runtime WHERE id = 1 LIMIT 1"), true);
-});
-
-test("successful protected writes expose their remaining rate-limit quota", async () => {
-  const fake = createDb();
-  const context = createContext({
-    path: ["content", "view"],
-    method: "POST",
-    db: fake.db,
-  });
-  context.request = new Request("https://example.com/api/content/view", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "post", slug: "site-about" }),
-  });
-
-  const response = await onRequest(context);
-  await context.settle();
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.clone().json(), { type: "post", slug: "site-about", views: 7 });
-  assert.equal(response.headers.get("RateLimit-Limit"), "10000");
-  assert.equal(response.headers.get("RateLimit-Remaining"), "9999");
-  assert.match(response.headers.get("RateLimit-Reset"), /^\d+$/u);
-  assert.equal(fake.operations.filter((operation) => operation.query.startsWith("INSERT INTO rate_limits") && operation.values.at(-1) === 10000).length, 1);
-  assert.equal(fake.operations.some((operation) => operation.query.startsWith("SELECT views FROM content_metrics")), false);
-});
-
-test("blocked protected writes report their retry window", async () => {
-  const now = Date.now();
-  const db = {
-    prepare(sql) {
-      const statement = {
-        bind() { return statement; },
-        async run() {
-          if (sql.includes("SET rate_limit_secret")) {
-            return { meta: { changes: 1 }, results: [{ rate_limit_secret: "a".repeat(64) }] };
-          }
-          return { meta: { changes: 0 }, results: [] };
-        },
-        async first() {
-          return sql.startsWith("SELECT window_started_at, count FROM rate_limits")
-            ? { window_started_at: now, count: 10000 }
-            : null;
-        },
-      };
-      return statement;
-    },
-  };
-  const context = createContext({
-    path: ["content", "view"],
-    method: "POST",
-    db,
-  });
-  context.request = new Request("https://example.com/api/content/view", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "post", slug: "site-about" }),
-  });
-
-  const response = await onRequest(context);
-
-  assert.equal(response.status, 429);
-  assert.equal(response.headers.get("RateLimit-Limit"), "10000");
-  assert.equal(response.headers.get("RateLimit-Remaining"), "0");
-  assert.match(response.headers.get("RateLimit-Reset"), /^\d+$/u);
-  assert.match(response.headers.get("Retry-After"), /^\d+$/u);
-});
-
-test("public profile reads the current nickname and versioned avatar for a linked account", async () => {
-  const fake = createDb({
-    profile: {
-      id: member.id,
-      nickname: "旧昵称",
-      avatar_user_id: member.id,
-      avatar_updated_at: 123,
-    },
-  });
-  const firstResponse = await onRequest(createContext({
-    path: ["profile", member.id],
-    currentUser: undefined,
-    db: fake.db,
-  }));
-  assert.equal(firstResponse.status, 200);
-  assert.deepEqual(await firstResponse.json(), {
-    profile: {
-      id: member.id,
-      nickname: "旧昵称",
-      avatarUrl: `/api/avatar/${member.id}?v=123`,
-    },
-  });
-
-  fake.state.profile.nickname = "新昵称";
-  const updatedResponse = await onRequest(createContext({
-    path: ["profile", member.id],
-    currentUser: undefined,
-    db: fake.db,
-  }));
-  assert.equal(updatedResponse.status, 200);
-  assert.equal((await updatedResponse.json()).profile.nickname, "新昵称");
-});
-
-test("retired backend routes are unavailable even to an administrator", async () => {
-  const fake = createDb();
-  const routes = [
-    { method: "GET", path: ["admin", "overview"] },
-    { method: "GET", path: ["admin", "comments"] },
-    { method: "DELETE", path: ["admin", "comments", "comment-1"] },
-    { method: "GET", path: ["admin", "users"] },
-    { method: "PATCH", path: ["admin", "users", "member-1"] },
-    { method: "GET", path: ["admin", "friend-applications"] },
-    { method: "PATCH", path: ["admin", "friend-applications", "application-1"] },
-    { method: "DELETE", path: ["admin", "friend-links"] },
-    { method: "GET", path: ["articles", "stats"] },
-    { method: "POST", path: ["articles", "example", "view"] },
-    { method: "PATCH", path: ["me", "notifications"] },
-    { method: "PATCH", path: ["me", "admin-comments"] },
-    { method: "DELETE", path: ["comments", "comment-1", "extra"] },
-    { method: "GET", path: ["auth", "session", "extra"] },
-    { method: "GET", path: ["me", "replies", "extra"] },
-    { method: "GET", path: ["avatar", "member-1", "extra"] },
-  ];
-
-  for (const { method, path } of routes) {
-    const response = await onRequest(createContext({ path, method, db: fake.db }));
-    assert.equal(response.status, 404, path.join("/"));
-    assert.equal((await response.json()).code, "not_found");
+    await seedUser(client, { id: member.id, username: member.username, nickname: "旧昵称" });
+    await client.execute({ sql: "INSERT INTO user_avatars (user_id, mime_type, image_data, byte_size, updated_at) VALUES (?, 'image/png', ?, 4, 123)", args: [member.id, new Uint8Array([137, 80, 78, 71])] });
+    const first = await onRequest(requestContext({ path: ["profile", member.id], db }));
+    assert.deepEqual(await first.json(), { profile: { id: member.id, nickname: "旧昵称", avatarUrl: `/api/avatar/${member.id}?v=123` } });
+    await client.execute({ sql: "UPDATE users SET nickname = '新昵称' WHERE id = ?", args: [member.id] });
+    assert.equal((await (await onRequest(requestContext({ path: ["profile", member.id], db }))).json()).profile.nickname, "新昵称");
+  } finally {
+    await client.close();
   }
-  assert.equal(fake.operations.length, 0);
 });
 
-test("a member cannot mark an administrator notification as read", async () => {
-  const fake = createDb();
-  const response = await onRequest(createContext({
-    path: ["me", "admin-comments", "comment-1"],
-    method: "PATCH",
-    currentUser: member,
-    db: fake.db,
-  }));
-
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).code, "admin_required");
-  assert.equal(fake.operations.length, 0);
+test("retired routes return 404 even to admins and members get 403 on admin feeds", async () => {
+  for (const [method, path] of [
+    ["GET", ["admin", "overview"]],
+    ["GET", ["admin", "comments"]],
+    ["GET", ["admin", "friend-applications"]],
+    ["GET", ["articles", "stats"]],
+    ["PATCH", ["me", "notifications"]],
+    ["GET", ["auth", "session", "extra"]],
+  ]) {
+    const res = await onRequest(requestContext({ path, method, currentUser: admin, db: unexpectedDb }));
+    assert.equal(res.status, 404, path.join("/"));
+  }
+  for (const [method, path] of [["GET", ["me", "admin-comments"]], ["PATCH", ["me", "admin-comments", "comment-1"]]]) {
+    const res = await onRequest(requestContext({ path, method, currentUser: member, db: unexpectedDb }));
+    assert.equal(res.status, 403, path.join("/"));
+    assert.equal((await res.json()).code, "admin_required");
+  }
 });
 
-test("a member cannot read the administrator received-comments feed", async () => {
-  const fake = createDb();
-  const response = await onRequest(createContext({
-    path: ["me", "admin-comments"],
-    currentUser: member,
-    db: fake.db,
-  }));
+test("admin feed stays readable and members cannot delete another user's comment", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    await seedUser(client, { id: admin.id, username: admin.username, nickname: admin.nickname, role: "admin", now: 1 });
+    await seedUser(client, { id: member.id, username: member.username, nickname: member.nickname, role: "member", now: 1 });
+    await seedUser(client, { id: "member-2", username: "other", nickname: "其他读者", role: "member", now: 1 });
+    await seedComment(client, { id: "comment-1", userId: member.id, createdAt: 2 });
+    await seedComment(client, { id: "comment-2", userId: "member-2", createdAt: 3 });
 
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).code, "admin_required");
-  assert.equal(fake.operations.length, 0);
+    const feed = await onRequest(requestContext({ path: ["me", "admin-comments"], currentUser: admin, db }));
+    assert.equal(feed.status, 200);
+    assert.equal((await feed.json()).comments.length, 2);
+
+    const denied = requestContext({ path: ["comments", "comment-2"], method: "DELETE", currentUser: member, db });
+    const deniedRes = await onRequest(denied);
+    await denied.settle();
+    assert.equal(deniedRes.status, 403);
+    assert.equal((await deniedRes.json()).code, "not_comment_owner");
+    assert.equal((await client.execute("SELECT status FROM comments WHERE id = 'comment-2'")).rows[0].status, "published");
+    assert.equal(Number((await client.execute("SELECT COUNT(*) AS count FROM rate_limits")).rows[0].count), 0);
+  } finally {
+    await client.close();
+  }
 });
 
-test("the administrator received-comments feed remains available", async () => {
-  const fake = createDb({
-    receivedComments: [{
-      id: "comment-1",
-      user_id: member.id,
-      nickname: member.nickname,
-      user_role: member.role,
-      parent_id: null,
-      reply_to_user_id: null,
-      body: "一条留言",
-      status: "published",
-      created_at: 2,
-      updated_at: 2,
-    }],
-  });
-  const response = await onRequest(createContext({
-    path: ["me", "admin-comments"],
-    db: fake.db,
-  }));
+test("admins can delete any comment and repeated deletes are idempotent", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    await seedUser(client, { id: admin.id, username: admin.username, nickname: admin.nickname, role: "admin" });
+    await seedUser(client, { id: member.id, username: member.username, nickname: member.nickname, role: "member" });
+    await seedComment(client, { id: "comment-1", userId: member.id });
 
-  assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.equal(body.comments.length, 1);
-  assert.equal(body.comments[0].canDelete, true);
-});
+    const first = requestContext({ path: ["comments", "comment-1"], method: "DELETE", currentUser: admin, db });
+    assert.equal((await onRequest(first)).status, 200);
+    await first.settle();
+    assert.deepEqual((await client.execute("SELECT status, body, moderated_by FROM comments WHERE id = 'comment-1'")).rows[0], {
+      status: "deleted", body: "[已删除]", moderated_by: admin.id,
+    });
+    const counters = (await client.execute("SELECT metric, value FROM storage_counters ORDER BY metric")).rows;
 
-test("a member cannot delete another user's comment", async () => {
-  const fake = createDb({ comment: { id: "comment-1", user_id: "member-2", status: "published" } });
-  const context = createContext({
-    path: ["comments", "comment-1"],
-    method: "DELETE",
-    currentUser: member,
-    db: fake.db,
-  });
-  const response = await onRequest(context);
-  await context.settle();
-
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).code, "not_comment_owner");
-  assert.equal(fake.state.comment.status, "published");
-  assert.equal(fake.operations.some((operation) => operation.query.startsWith("INSERT INTO rate_limits")), false);
-});
-
-test("an administrator can delete any comment through the shared comment endpoint", async () => {
-  const fake = createDb({ comment: { id: "comment-1", user_id: member.id, status: "published" } });
-  const context = createContext({
-    path: ["comments", "comment-1"],
-    method: "DELETE",
-    db: fake.db,
-  });
-  const response = await onRequest(context);
-  await context.settle();
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true });
-  assert.equal(fake.state.comment.status, "deleted");
-  assert.equal(fake.state.comment.body, "[已删除]");
-  assert.equal(fake.state.comment.moderated_by, admin.id);
-});
-
-test("deleting an already deleted comment is idempotent", async () => {
-  const fake = createDb({ comment: { id: "comment-1", user_id: member.id, body: "[已删除]", status: "deleted" } });
-  const context = createContext({
-    path: ["comments", "comment-1"],
-    method: "DELETE",
-    currentUser: member,
-    db: fake.db,
-  });
-  const response = await onRequest(context);
-  await context.settle();
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true });
-  assert.equal(fake.operations.some((operation) => operation.query.startsWith("UPDATE storage_counters")), false);
+    const second = requestContext({ path: ["comments", "comment-1"], method: "DELETE", currentUser: member, db });
+    assert.equal((await onRequest(second)).status, 200);
+    await second.settle();
+    assert.deepEqual((await client.execute("SELECT metric, value FROM storage_counters ORDER BY metric")).rows, counters);
+  } finally {
+    await client.close();
+  }
 });
