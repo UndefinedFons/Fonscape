@@ -110,3 +110,34 @@ test("session, comments, replies, deletion, and errors keep their response contr
     await client.close();
   }
 });
+
+test("my-comments paginates across 101 items with stable cursor ordering", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const now = Date.now();
+    const member = await seedUser(client, { now, id: "pager-member", username: "pagermember" });
+    await client.batch(
+      Array.from({ length: 101 }, (_, index) => ({
+        sql: `INSERT INTO comments (id, user_id, body, status, content_type, content_slug, created_at, updated_at)
+          VALUES (?, ?, ?, 'published', 'post', 'site-about', ?, ?)`,
+        args: [`mc-${String(index).padStart(3, "0")}`, member.id, `msg-${index}`, now + Math.floor(index / 2), now + Math.floor(index / 2)],
+      })),
+      "write",
+    );
+    const page1 = await requestJson({ path: ["me", "comments"], db, currentUser: member });
+    assert.equal(page1.response.status, 200);
+    assert.equal(page1.payload.comments.length, 100);
+    assert.equal(page1.payload.hasMore, true);
+    assert.ok(page1.payload.nextCursor);
+    const cursorQuery = `?beforeCreatedAt=${page1.payload.nextCursor.createdAt}&beforeId=${encodeURIComponent(page1.payload.nextCursor.id)}`;
+    const page2 = await requestJson({ path: ["me", "comments"], query: cursorQuery, db, currentUser: member });
+    assert.equal(page2.response.status, 200);
+    assert.equal(page2.payload.comments.length, 1);
+    assert.equal(page2.payload.hasMore, false);
+    assert.equal(page2.payload.nextCursor, null);
+    const allIds = new Set([...page1.payload.comments, ...page2.payload.comments].map((item) => item.id));
+    assert.equal(allIds.size, 101);
+  } finally {
+    await client.close();
+  }
+});

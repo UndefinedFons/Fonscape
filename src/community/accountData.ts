@@ -14,9 +14,6 @@ interface PagedFeedEntry<Item> {
   version: number;
 }
 
-const commentsCache = new Map<string, AccountComment[]>();
-const commentsRequests = new Map<string, Promise<AccountComment[]>>();
-
 function sameCursor(a: NotificationCursor | null | undefined, b: NotificationCursor | null | undefined): boolean {
   return Boolean(a && b && a.createdAt === b.createdAt && a.id === b.id);
 }
@@ -116,6 +113,17 @@ function createPagedFeedStore<Item extends { id: string }>(
   };
 }
 
+const myCommentsStore = createPagedFeedStore<AccountComment>(async (cursor) => {
+  const result = cursor
+    ? await api(`/me/comments${cursorQuery(cursor)}` as `/me/comments?${string}`)
+    : await api("/me/comments");
+  return {
+    items: result.comments || [],
+    hasMore: result.hasMore,
+    nextCursor: result.nextCursor,
+  };
+});
+
 const repliesStore = createPagedFeedStore<AccountReply>(async (cursor) => {
   const result = cursor
     ? await api(`/me/replies${cursorQuery(cursor)}` as `/me/replies?${string}`)
@@ -139,8 +147,7 @@ const receivedCommentsStore = createPagedFeedStore<AccountComment>(async (cursor
 });
 
 export function invalidateAccountData(): void {
-  commentsCache.clear();
-  commentsRequests.clear();
+  myCommentsStore.clear();
   repliesStore.clear();
   receivedCommentsStore.clear();
 }
@@ -159,7 +166,7 @@ function cursorQuery(cursor: NotificationCursor): string {
 }
 
 export function cachedMyComments(viewerId: string) {
-  return commentsCache.get(viewerId);
+  return myCommentsStore.get(viewerId);
 }
 
 export function cachedMyReplies(viewerId: string) {
@@ -195,21 +202,12 @@ export function loadMoreMyReplies(viewerId: string, cursor: NotificationCursor):
   return repliesStore.loadMore(viewerId, cursor);
 }
 
-export function loadMyComments(viewerId: string, refresh = false): Promise<AccountComment[]> {
-  if (commentsRequests.has(viewerId)) return commentsRequests.get(viewerId)!;
-  if (!refresh && commentsCache.has(viewerId)) return Promise.resolve(commentsCache.get(viewerId)!);
-  const request = api("/me/comments").then((result) => {
-    if (commentsRequests.get(viewerId) === request) {
-      commentsCache.set(viewerId, result.comments);
-      commentsRequests.delete(viewerId);
-    }
-    return result.comments;
-  }).catch((error) => {
-    if (commentsRequests.get(viewerId) === request) commentsRequests.delete(viewerId);
-    throw error;
-  });
-  commentsRequests.set(viewerId, request);
-  return request;
+export function loadMyComments(viewerId: string, refresh = false): Promise<AccountCommentFeed<AccountComment>> {
+  return myCommentsStore.load(viewerId, refresh);
+}
+
+export function loadMoreMyComments(viewerId: string, cursor: NotificationCursor): Promise<AccountCommentFeed<AccountComment>> {
+  return myCommentsStore.loadMore(viewerId, cursor);
 }
 
 export function loadReceivedComments(viewerId: string, refresh = false): Promise<AccountCommentFeed> {

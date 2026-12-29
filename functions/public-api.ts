@@ -91,6 +91,12 @@ export interface AccountRepliesResponse {
   nextCursor?: NotificationCursor | null;
 }
 
+export interface AccountCommentsResponse {
+  comments: AccountComment[];
+  hasMore?: boolean;
+  nextCursor?: NotificationCursor | null;
+}
+
 export interface AccountAdminCommentsResponse {
   comments: AccountComment[];
   hasMore?: boolean;
@@ -114,7 +120,8 @@ export interface PublicApiResponses {
   "/admin/setup": { initialized: boolean } | SessionResponse;
   "/me": { user: PublicUser };
   "/me/avatar": { user: PublicUser };
-  "/me/comments": { comments: AccountComment[] };
+  "/me/comments": AccountCommentsResponse;
+  [path: `/me/comments?${string}`]: AccountCommentsResponse;
   "/me/replies": AccountRepliesResponse;
   [path: `/me/replies?${string}`]: AccountRepliesResponse;
   "/me/admin-comments": AccountAdminCommentsResponse;
@@ -220,7 +227,9 @@ export function isPublicApiResponse<Path extends keyof PublicApiResponses>(path:
   if (path.startsWith("/profile/")) {
     return record(value.profile) && typeof value.profile.id === "string" && typeof value.profile.nickname === "string" && nullableString(value.profile.avatarUrl);
   }
-  if (path === "/me/comments") return Array.isArray(value.comments) && value.comments.every(accountComment);
+  if (path === "/me/comments" || path.startsWith("/me/comments?")) {
+    return Array.isArray(value.comments) && value.comments.every(accountComment) && notificationPaging(value);
+  }
   if (path === "/me/admin-comments" || path.startsWith("/me/admin-comments?")) {
     return Array.isArray(value.comments) && value.comments.every(accountComment) && notificationPaging(value);
   }

@@ -328,11 +328,24 @@ export async function deleteComment(context: RequestContext, commentId: string):
   return json({ ok: true });
 }
 
-export async function myComments(context: RequestContext): Promise<Response> {
+export async function myComments(context: RequestContext, url?: URL): Promise<Response> {
   const user = await requireUser(context);
   const db = requireDatabase(context.env);
-  const result = await db.prepare(`${commentSelect} WHERE c.user_id = ? ORDER BY c.created_at DESC LIMIT 100`).bind(user.id).all<CommentRow>();
-  return json({ comments: result.results.map((row) => ({ ...commentRow(row, user.id), contentType: row.content_type, contentSlug: row.content_slug })) });
+  const cursor = parseNotificationCursor(url);
+  const cursorClause = cursor ? "AND (c.created_at < ? OR (c.created_at = ? AND c.id < ?))" : "";
+  const bindings = cursor ? [user.id, cursor.createdAt, cursor.createdAt, cursor.id] : [user.id];
+  const result = await db.prepare(`${commentSelect} WHERE c.user_id = ? ${cursorClause}
+    ORDER BY c.created_at DESC, c.id DESC LIMIT ${NOTIFICATION_PAGE_SIZE + 1}`).bind(...bindings).all<CommentRow>();
+  const allRows = result.results || [];
+  const hasMore = allRows.length > NOTIFICATION_PAGE_SIZE;
+  const rows = hasMore ? allRows.slice(0, NOTIFICATION_PAGE_SIZE) : allRows;
+  const lastRow = rows.at(-1);
+  const nextCursor = hasMore && lastRow ? { createdAt: Number(lastRow.created_at), id: String(lastRow.id) } : null;
+  return json({
+    comments: rows.map((row) => ({ ...commentRow(row, user.id), contentType: row.content_type, contentSlug: row.content_slug })),
+    hasMore,
+    nextCursor,
+  });
 }
 
 export async function myReplies(context: RequestContext, url?: URL): Promise<Response> {

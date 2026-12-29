@@ -48,7 +48,7 @@ async function handle(context: RequestContext): Promise<Response> {
   if (method === "POST" && parts[0] === "auth" && parts[1] === "logout" && parts.length === 2) return logout(context);
   if (method === "PATCH" && parts[0] === "me" && parts.length === 1) return updateMe(context);
   if (method === "POST" && parts[0] === "me" && parts[1] === "avatar" && parts.length === 2) return uploadAvatar(context);
-  if (method === "GET" && parts[0] === "me" && parts[1] === "comments" && parts.length === 2) return myComments(context);
+  if (method === "GET" && parts[0] === "me" && parts[1] === "comments" && parts.length === 2) return myComments(context, url);
   if (method === "GET" && parts[0] === "me" && parts[1] === "replies" && parts.length === 2) return myReplies(context, url);
   if (method === "PATCH" && parts[0] === "me" && parts[1] === "notifications" && parts.length === 3) return markReplyNotificationRead(context, parts[2]);
   if (method === "GET" && parts[0] === "me" && parts[1] === "admin-comments" && parts.length === 2) return adminReceivedComments(context, url);
