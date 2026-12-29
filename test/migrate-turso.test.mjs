@@ -20,23 +20,9 @@ UPDATE test SET value = 'it''s done';
   ]);
 });
 
-test("Turso migration splitter preserves complete trigger bodies", () => {
+test("Turso migration splitter preserves trigger bodies with nested CASE, quoted semicolons, and comments", () => {
   const trigger = `-- Keep the trigger as one migration statement.
 CREATE TRIGGER example_after_insert
-AFTER INSERT ON example
-BEGIN
-  UPDATE counters SET value = value + 1;
-  INSERT INTO audit (message) VALUES ('created; safely');
-END;`;
-  assert.deepEqual(splitSqlStatements(`${trigger}
-CREATE INDEX example_value_idx ON example(value);`), [
-    trigger.slice(0, -1),
-    "CREATE INDEX example_value_idx ON example(value)",
-  ]);
-});
-
-test("Turso migration splitter handles nested CASE and trigger trailing comments", () => {
-  const trigger = `CREATE TRIGGER example_after_insert
 AFTER INSERT ON example
 BEGIN
   UPDATE counters
@@ -45,7 +31,7 @@ BEGIN
     ELSE 0
   END;
   -- An END in a comment must not close the trigger.
-  INSERT INTO audit (message) VALUES ('created');
+  INSERT INTO audit (message) VALUES ('created; safely');
 END /* keep the trigger comment attached */;`;
 
   assert.deepEqual(splitSqlStatements(`${trigger}

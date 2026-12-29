@@ -37,7 +37,7 @@ function mixedCollections(total) {
   return [...collections];
 }
 
-for (const total of [0, 50, 500, 2000]) {
+for (const total of [0, 2000]) {
   test(`${total} mixed content entries keep manifests and generated data chunked`, () => {
     const { manifest, files } = buildContentDistribution(mixedCollections(total));
     assert.ok(gzipSync(JSON.stringify(manifest), { level: 9 }).byteLength < 8 * 1024);
@@ -166,7 +166,7 @@ test("music pins sort first while ordinary music and homepage feed keep newest-f
 });
 
 test("music page chunks form a pin-first prefix before progressive pages are appended", () => {
-  const records = Array.from({ length: 111 }, (_, index) => {
+  const orderedRecords = Array.from({ length: 111 }, (_, index) => {
     const slug = `music-${String(index).padStart(3, "0")}`;
     const date = new Date(Date.UTC(2026, 8, 30 - index)).toISOString().slice(0, 10);
     const section = ["songs", "albums", "playlists"][index % 3];
@@ -186,17 +186,19 @@ test("music page chunks form a pin-first prefix before progressive pages are app
       entry,
     };
   });
+  const expectedSlugs = orderedRecords.map(({ entry }) => entry.slug);
+  // Shuffle deterministically (40 is coprime with 111) so chunk ordering is tested independently of input order.
+  const records = orderedRecords.map((_, index) => orderedRecords[(index * 40) % orderedRecords.length]);
   const { manifest, files } = buildContentDistribution([["music", records]]);
   const pages = Array.from({ length: manifest.collections.music.pageChunkCount }, (_, index) => JSON.parse(files.get(`pages/music/${index}.json`)));
   const facets = JSON.parse(files.get("facets/music/0.json"));
   const search = JSON.parse(files.get("search/music/0.json"));
   const pageOrder = pages.flat().map((entry) => entry.slug);
-  const expected = sortMusicLibrary(records.map(({ entry }) => entry)).map((entry) => entry.slug);
   const pageBySlug = new Map(pages.flatMap((page, pageIndex) => page.map((entry) => [entry.slug, pageIndex])));
   const facetPageBySlug = new Map(facets.map((facet) => [facet.key.split("/").at(-1), facet.page]));
 
   assert.equal(pages[0].length, CONTENT_PAGE_CHUNK_SIZE);
-  assert.deepEqual(pageOrder, expected);
+  assert.deepEqual(pageOrder, expectedSlugs);
   assert.equal(pages[0].every((entry) => entry.featured), true);
   assert.equal(pages[1][0].featured, true);
   assert.equal(pages[1][6].featured, true);

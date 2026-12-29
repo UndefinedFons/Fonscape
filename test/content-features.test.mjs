@@ -52,6 +52,16 @@ test("sitemap generation uses real pathname routes and published sections", () =
   assert.doesNotMatch(buildSitemap({ post: [] }, "", {}), /<url>/u);
 });
 
+test("sitemap omits friends when community is hidden and retains articles", () => {
+  const collections = { post: [{ slug: "hello", date: "2026-01-02", title: "Hello" }], poem: [], music: [] };
+  for (const config of [{}, { showCommunity: true }, { showCommunity: false }]) {
+    const sitemap = buildSitemap(collections, "https://blog.example", config);
+    assert.equal(sitemap.includes("https://blog.example/friends"), config.showCommunity !== false);
+    assert.match(sitemap, /https:\/\/blog\.example\/posts/u);
+    assert.doesNotMatch(sitemap, /https:\/\/blog\.example\/admin/u);
+  }
+});
+
 test("empty siteUrl disables feed links and dates without timezone are UTC", () => {
   assert.equal(normalizeSiteUrl(""), "");
   assert.equal(normalizeSiteUrl("https://blog.example/"), "https://blog.example");

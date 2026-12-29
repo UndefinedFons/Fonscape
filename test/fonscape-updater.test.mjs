@@ -46,18 +46,14 @@ async function writeJson(path, value) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-async function fixture() {
+async function createUpdaterFixture(context) {
   const root = await mkdtemp(join(tmpdir(), "fonscape-updater-test-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "source");
   const target = join(root, "target");
   const project = join(root, "project");
   await Promise.all([mkdir(source), mkdir(target), mkdir(project)]);
-  const sourcePackage = {
-    name: "fonscape",
-    version: "1.0.0",
-    private: true,
-    scripts: { check: "node --test" },
-  };
+  const sourcePackage = { name: "fonscape", version: "1.0.0", private: true, scripts: { check: "node --test" } };
   const targetPackage = {
     name: "fonscape",
     version: "1.1.0",
@@ -87,7 +83,26 @@ async function fixture() {
     put(target, "public/assets/default.svg", "<svg />\n"),
     put(project, ".fonscape-version", "1.0.0\n"),
   ]);
-  return { root, source, target, project };
+  const update = (extra = [], projectPath = project) => main([
+    "update",
+    "--project", projectPath,
+    "--source-dir", source,
+    "--target-dir", target,
+    ...extra,
+  ]);
+  const latestBackup = async () => {
+    const backupsRoot = join(project, ".fonscape-update", "backups");
+    const [backupName] = await readdir(backupsRoot);
+    return join(backupsRoot, backupName);
+  };
+  const rollback = (backupPath) => main([
+    "update",
+    "--project", project,
+    "--rollback", relative(project, backupPath),
+  ]);
+  const conflictRoot = join(project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0");
+  const resolutionsDir = join(conflictRoot, "resolved");
+  return { root, source, target, project, conflictRoot, resolutionsDir, update, latestBackup, rollback };
 }
 
 test("semantic versions are strict and stable tags sort numerically", () => {
@@ -127,562 +142,337 @@ test("manifest ownership gives user files priority over broad theme paths", () =
 });
 
 test("theme reconciliation restores the release without touching user files", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
+  const site = await createUpdaterFixture(context);
   await Promise.all([
-    put(data.source, "src/unchanged.jsx", "export const theme = 'release';\n"),
-    put(data.target, "src/unchanged.jsx", "export const theme = 'release';\n"),
-    put(data.project, "src/unchanged.jsx", "export const theme = 'site fork';\n"),
-    put(data.project, "src/retired-theme-file.jsx", "export const retired = true;\n"),
-    put(data.project, "src/content/posts/site.md", "# My post\n"),
-    put(data.project, "public/assets/site.png", "site asset\n"),
+    put(site.source, "src/unchanged.jsx", "export const theme = 'release';\n"),
+    put(site.target, "src/unchanged.jsx", "export const theme = 'release';\n"),
+    put(site.project, "src/unchanged.jsx", "export const theme = 'site fork';\n"),
+    put(site.project, "src/retired-theme-file.jsx", "export const retired = true;\n"),
+    put(site.project, "src/content/posts/site.md", "# My post\n"),
+    put(site.project, "public/assets/site.png", "site asset\n"),
   ]);
-
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--reconcile-theme",
-    "--apply",
-  ]);
-
-  assert.equal(await readFile(join(data.project, "src/unchanged.jsx"), "utf8"), "export const theme = 'release';\n");
-  await assert.rejects(access(join(data.project, "src/retired-theme-file.jsx")), { code: "ENOENT" });
-  assert.equal(await readFile(join(data.project, "src/content/posts/site.md"), "utf8"), "# My post\n");
-  assert.equal(await readFile(join(data.project, "public/assets/site.png"), "utf8"), "site asset\n");
+  await site.update(["--reconcile-theme", "--apply"]);
+  assert.equal(await readFile(join(site.project, "src/unchanged.jsx"), "utf8"), "export const theme = 'release';\n");
+  await assert.rejects(access(join(site.project, "src/retired-theme-file.jsx")), { code: "ENOENT" });
+  assert.equal(await readFile(join(site.project, "src/content/posts/site.md"), "utf8"), "# My post\n");
+  assert.equal(await readFile(join(site.project, "public/assets/site.png"), "utf8"), "site asset\n");
 });
 
-test("migration history is additive and keeps installation-only records", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
+test("migration history stays additive and recognizes renamed records across updates", async (context) => {
+  const site = await createUpdaterFixture(context);
   await Promise.all([
-    put(data.source, "migrations/0001_setup.sql", "CREATE TABLE example (id TEXT);\n"),
-    put(data.target, "migrations/0001_setup.sql", "CREATE TABLE example (id TEXT);\n"),
-    put(data.target, "migrations/0002_renamed_history.sql", "SELECT 1;\n"),
-    put(data.target, "migrations/0003_runtime.sql", "ALTER TABLE example ADD COLUMN created_at TEXT;\n"),
-    put(data.project, "migrations/0001_setup.sql", "CREATE TABLE example (id TEXT);\n"),
-    put(data.project, "migrations/0001_installation_history.sql", "SELECT 1;\n"),
+    put(site.source, "migrations/0001_setup.sql", "CREATE TABLE example (id TEXT);\n"),
+    put(site.target, "migrations/0001_setup.sql", "CREATE TABLE example (id TEXT);\n"),
+    put(site.target, "migrations/0002_renamed_history.sql", "SELECT 1;\n"),
+    put(site.target, "migrations/0003_runtime.sql", "ALTER TABLE example ADD COLUMN created_at TEXT;\n"),
+    put(site.project, "migrations/0001_setup.sql", "CREATE TABLE example (id TEXT);\n"),
+    put(site.project, "migrations/0001_installation_history.sql", "SELECT 1;\n"),
   ]);
+  await site.update(["--reconcile-theme", "--apply"]);
+  assert.equal(await readFile(join(site.project, "migrations/0001_installation_history.sql"), "utf8"), "SELECT 1;\n");
+  await assert.rejects(access(join(site.project, "migrations/0002_renamed_history.sql")), { code: "ENOENT" });
+  assert.equal(await readFile(join(site.project, "migrations/0003_runtime.sql"), "utf8"), "ALTER TABLE example ADD COLUMN created_at TEXT;\n");
 
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--reconcile-theme",
-    "--apply",
-  ]);
-
-  assert.equal(await readFile(join(data.project, "migrations/0001_installation_history.sql"), "utf8"), "SELECT 1;\n");
-  await assert.rejects(access(join(data.project, "migrations/0002_renamed_history.sql")), { code: "ENOENT" });
-  assert.equal(await readFile(join(data.project, "migrations/0003_runtime.sql"), "utf8"), "ALTER TABLE example ADD COLUMN created_at TEXT;\n");
-});
-
-test("ordinary follow-up updates keep recognizing renamed migration history", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
+  const next = await createUpdaterFixture(context);
   await Promise.all([
-    put(data.source, "migrations/0002_release_history.sql", "SELECT 1;\n"),
-    put(data.target, "migrations/0002_release_history.sql", "SELECT 1;\n"),
-    put(data.target, "migrations/0003_new_history.sql", "SELECT 2;\n"),
-    put(data.project, "migrations/0001_installation_history.sql", "SELECT 1;\n"),
+    put(next.source, "migrations/0002_release_history.sql", "SELECT 1;\n"),
+    put(next.target, "migrations/0002_release_history.sql", "SELECT 1;\n"),
+    put(next.target, "migrations/0003_new_history.sql", "SELECT 2;\n"),
+    put(next.project, "migrations/0001_installation_history.sql", "SELECT 1;\n"),
   ]);
-
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--apply",
-  ]);
-
-  assert.equal(await readFile(join(data.project, "migrations/0001_installation_history.sql"), "utf8"), "SELECT 1;\n");
-  await assert.rejects(access(join(data.project, "migrations/0002_release_history.sql")), { code: "ENOENT" });
-  assert.equal(await readFile(join(data.project, "migrations/0003_new_history.sql"), "utf8"), "SELECT 2;\n");
-});
-
-test("ordinary history scans reject symlinks inside migration storage", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  const outside = join(data.root, "outside-migration.sql");
-  await writeFile(outside, "SELECT 1;\n");
-  await mkdir(join(data.project, "migrations"));
-  await symlink(outside, join(data.project, "migrations/0001_installation_history.sql"));
-
-  await assert.rejects(main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-  ]), /源目录不能包含符号链接：migrations\/0001_installation_history\.sql/u);
+  await next.update(["--apply"]);
+  assert.equal(await readFile(join(next.project, "migrations/0001_installation_history.sql"), "utf8"), "SELECT 1;\n");
+  await assert.rejects(access(join(next.project, "migrations/0002_release_history.sql")), { code: "ENOENT" });
+  assert.equal(await readFile(join(next.project, "migrations/0003_new_history.sql"), "utf8"), "SELECT 2;\n");
 });
 
 test("migration history refuses to overwrite a changed checksum", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
+  const site = await createUpdaterFixture(context);
   await Promise.all([
-    put(data.source, "migrations/0001_setup.sql", "SELECT 'source';\n"),
-    put(data.target, "migrations/0001_setup.sql", "SELECT 'target';\n"),
-    put(data.project, "migrations/0001_setup.sql", "SELECT 'installed';\n"),
+    put(site.source, "migrations/0001_setup.sql", "SELECT 'source';\n"),
+    put(site.target, "migrations/0001_setup.sql", "SELECT 'target';\n"),
+    put(site.project, "migrations/0001_setup.sql", "SELECT 'installed';\n"),
   ]);
-
-  await assert.rejects(main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--reconcile-theme",
-    "--apply",
-  ]), /存在不能自动处理的冲突/u);
-  await assert.rejects(main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--take-incoming", "migrations/0001_setup.sql",
-    "--apply",
-  ]), /历史迁移文件不可通过 --take-incoming 覆盖/u);
-  const resolutions = join(data.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
-  await put(resolutions, "migrations/0001_setup.sql", "SELECT 'target';\n");
-  await assert.rejects(main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--resolutions", resolutions,
-    "--apply",
-  ]), /历史迁移文件不可通过 --resolutions 覆盖或删除/u);
-  assert.equal(await readFile(join(data.project, "migrations/0001_setup.sql"), "utf8"), "SELECT 'installed';\n");
+  await assert.rejects(site.update(["--reconcile-theme", "--apply"]), /存在不能自动处理的冲突/u);
+  await assert.rejects(site.update(["--take-incoming", "migrations/0001_setup.sql", "--apply"]), /历史迁移文件不可通过 --take-incoming 覆盖/u);
+  await put(site.resolutionsDir, "migrations/0001_setup.sql", "SELECT 'target';\n");
+  await assert.rejects(site.update(["--resolutions", site.resolutionsDir, "--apply"]), /历史迁移文件不可通过 --resolutions 覆盖或删除/u);
+  assert.equal(await readFile(join(site.project, "migrations/0001_setup.sql"), "utf8"), "SELECT 'installed';\n");
 });
 
 test("manual rollback rejects backups from a different installed version", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--apply",
-  ]);
-  const backupsRoot = join(data.project, ".fonscape-update", "backups");
-  const [backupName] = await readdir(backupsRoot);
-  await put(data.project, ".fonscape-version", "1.2.0\n");
-  await assert.rejects(
-    main(["update", "--project", data.project, "--rollback", relative(data.project, join(backupsRoot, backupName))]),
-    /跨版本回滚/u,
-  );
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.2.0\n");
+  const site = await createUpdaterFixture(context);
+  await site.update(["--apply"]);
+  const backup = await site.latestBackup();
+  await put(site.project, ".fonscape-version", "1.2.0\n");
+  await assert.rejects(site.rollback(backup), /跨版本回滚/u);
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.2.0\n");
 });
 
 test("real env files stay user-owned while the public env example three-way merges", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
+  const site = await createUpdaterFixture(context);
   await Promise.all([
-    put(data.source, ".env", "SECRET=base\n"),
-    put(data.target, ".env", "SECRET=incoming\n"),
-    put(data.project, ".env", "SECRET=site\n"),
-    put(data.source, ".env.production", "PRODUCTION_SECRET=base\n"),
-    put(data.target, ".env.production", "PRODUCTION_SECRET=incoming\n"),
-    put(data.project, ".env.production", "PRODUCTION_SECRET=site\n"),
-    put(data.source, ".env.example", "PUBLIC_NAME=base\nPUBLIC_COLOR=blue\n"),
-    put(data.target, ".env.example", "PUBLIC_NAME=incoming\nPUBLIC_COLOR=blue\n"),
-    put(data.project, ".env.example", "PUBLIC_NAME=base\nPUBLIC_COLOR=blue\nSITE_ONLY=1\n"),
+    put(site.source, ".env", "SECRET=base\n"),
+    put(site.target, ".env", "SECRET=incoming\n"),
+    put(site.project, ".env", "SECRET=site\n"),
+    put(site.source, ".env.production", "PRODUCTION_SECRET=base\n"),
+    put(site.target, ".env.production", "PRODUCTION_SECRET=incoming\n"),
+    put(site.project, ".env.production", "PRODUCTION_SECRET=site\n"),
+    put(site.source, ".env.example", "PUBLIC_NAME=base\nPUBLIC_COLOR=blue\n"),
+    put(site.target, ".env.example", "PUBLIC_NAME=incoming\nPUBLIC_COLOR=blue\n"),
+    put(site.project, ".env.example", "PUBLIC_NAME=base\nPUBLIC_COLOR=blue\nSITE_ONLY=1\n"),
   ]);
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--apply",
-  ]);
-  assert.equal(await readFile(join(data.project, ".env"), "utf8"), "SECRET=site\n");
-  assert.equal(await readFile(join(data.project, ".env.production"), "utf8"), "PRODUCTION_SECRET=site\n");
-  assert.equal(await readFile(join(data.project, ".env.example"), "utf8"), "PUBLIC_NAME=incoming\nPUBLIC_COLOR=blue\nSITE_ONLY=1\n");
+  await site.update(["--apply"]);
+  assert.equal(await readFile(join(site.project, ".env"), "utf8"), "SECRET=site\n");
+  assert.equal(await readFile(join(site.project, ".env.production"), "utf8"), "PRODUCTION_SECRET=site\n");
+  assert.equal(await readFile(join(site.project, ".env.example"), "utf8"), "PUBLIC_NAME=incoming\nPUBLIC_COLOR=blue\nSITE_ONLY=1\n");
 });
 
 test("apply preserves user content, merges site package metadata, renames theme sources, backs up, and rolls back", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await rm(join(data.target, "src/App.jsx"));
+  const site = await createUpdaterFixture(context);
+  await rm(join(site.target, "src/App.jsx"));
   await Promise.all([
-    put(data.target, "src/App.tsx", "export const version: string = 'new';\n"),
-    put(data.project, "fonscape.config.js", "export default { title: 'My site' };\n"),
-    put(data.project, "src/content/posts/personal.md", "# Personal writing\n"),
-    put(data.project, "src/content/friends.json", '[{"site":"Friend"}]\n'),
+    put(site.target, "src/App.tsx", "export const version: string = 'new';\n"),
+    put(site.project, "fonscape.config.js", "export default { title: 'My site' };\n"),
+    put(site.project, "src/content/posts/personal.md", "# Personal writing\n"),
+    put(site.project, "src/content/friends.json", '[{"site":"Friend"}]\n'),
   ]);
-  const args = ["update", "--project", data.project, "--source-dir", data.source, "--target-dir", data.target];
-  await main(args);
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
-  await assert.rejects(access(join(data.project, "src/App.tsx")), { code: "ENOENT" });
-  await main([...args, "--apply"]);
+  await site.update();
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  await assert.rejects(access(join(site.project, "src/App.tsx")), { code: "ENOENT" });
+  await site.update(["--apply"]);
 
-  assert.equal(await readFile(join(data.project, "src/content/friends.json"), "utf8"), '[{"site":"Friend"}]\n');
-  await assert.rejects(access(join(data.project, "src/App.jsx")), { code: "ENOENT" });
-  assert.equal(await readFile(join(data.project, "src/App.tsx"), "utf8"), "export const version: string = 'new';\n");
-  assert.match(await readFile(join(data.project, "src/styles.css"), "utf8"), /color: purple[\s\S]*padding: 2rem/u);
-  assert.equal(await readFile(join(data.project, "scripts/new-feature.mjs"), "utf8"), "export const enabled = true;\n");
-  await assert.rejects(access(join(data.project, "docs/optional.md")), { code: "ENOENT" });
-  await assert.rejects(access(join(data.project, "public/assets/default.svg")), { code: "ENOENT" });
-  const mergedPackage = JSON.parse(await readFile(join(data.project, "package.json"), "utf8"));
+  assert.equal(await readFile(join(site.project, "src/content/friends.json"), "utf8"), '[{"site":"Friend"}]\n');
+  await assert.rejects(access(join(site.project, "src/App.jsx")), { code: "ENOENT" });
+  assert.equal(await readFile(join(site.project, "src/App.tsx"), "utf8"), "export const version: string = 'new';\n");
+  assert.match(await readFile(join(site.project, "src/styles.css"), "utf8"), /color: purple[\s\S]*padding: 2rem/u);
+  assert.equal(await readFile(join(site.project, "scripts/new-feature.mjs"), "utf8"), "export const enabled = true;\n");
+  await assert.rejects(access(join(site.project, "docs/optional.md")), { code: "ENOENT" });
+  await assert.rejects(access(join(site.project, "public/assets/default.svg")), { code: "ENOENT" });
+  const mergedPackage = await readJson(join(site.project, "package.json"));
   assert.equal(mergedPackage.version, "0.1.0");
   assert.equal(mergedPackage.scripts.custom, "node custom.mjs");
   assert.equal(mergedPackage.scripts.fonscape, "node scripts/fonscape-update.ts");
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.1.0\n");
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.1.0\n");
 
-  assert.equal(await readFile(join(data.project, "fonscape.config.js"), "utf8"), "export default { title: 'My site' };\n");
-  assert.equal(await readFile(join(data.project, "src/content/posts/personal.md"), "utf8"), "# Personal writing\n");
-
-  const backupsRoot = join(data.project, ".fonscape-update", "backups");
-  const [backupName] = await readdir(backupsRoot);
-  await main(["update", "--project", data.project, "--rollback", relative(data.project, join(backupsRoot, backupName))]);
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
-  await assert.rejects(access(join(data.project, "src/App.tsx")), { code: "ENOENT" });
-  assert.equal(await readFile(join(data.project, "src/content/friends.json"), "utf8"), '[{"site":"Friend"}]\n');
-  assert.equal(await readFile(join(data.project, "fonscape.config.js"), "utf8"), "export default { title: 'My site' };\n");
-  assert.equal(await readFile(join(data.project, "src/content/posts/personal.md"), "utf8"), "# Personal writing\n");
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.0.0\n");
+  const backup = await site.latestBackup();
+  await site.rollback(backup);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  await assert.rejects(access(join(site.project, "src/App.tsx")), { code: "ENOENT" });
+  assert.equal(await readFile(join(site.project, "fonscape.config.js"), "utf8"), "export default { title: 'My site' };\n");
+  assert.equal(await readFile(join(site.project, "src/content/posts/personal.md"), "utf8"), "# Personal writing\n");
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.0.0\n");
 });
 
-test("a same-line theme conflict aborts without changing project files", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-      "--apply",
-    ]),
-    /存在不能自动处理的冲突/u,
-  );
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'site-custom';\n");
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.0.0\n");
-  const conflictRoot = join(data.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0");
-  assert.equal(JSON.parse(await readFile(join(conflictRoot, "conflicts.json"), "utf8")).conflicts[0].path, "src/App.jsx");
-});
+test("same-line conflicts abort, preserve reviewed resolutions, reject changed material, and apply reviewed choices", async (context) => {
+  const site = await createUpdaterFixture(context);
+  await put(site.project, "src/App.jsx", "const version = 'site-custom';\n");
+  await assert.rejects(site.update(["--apply"]), /存在不能自动处理的冲突/u);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'site-custom';\n");
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.0.0\n");
+  assert.equal((await readJson(join(site.conflictRoot, "conflicts.json"))).conflicts[0].path, "src/App.jsx");
 
-test("reviewed conflict resolutions can be applied on a second run", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  const command = [
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-  ];
-  await assert.rejects(main(command), /存在不能自动处理的冲突/u);
-  const resolutions = join(data.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
-  await put(resolutions, "src/App.jsx", "const version = 'site-custom';\nexport const newApi = true;\n");
-  await main([...command, "--resolutions", resolutions, "--apply"]);
-  assert.equal(
-    await readFile(join(data.project, "src/App.jsx"), "utf8"),
-    "const version = 'site-custom';\nexport const newApi = true;\n",
-  );
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.1.0\n");
-});
-
-test("rechecking an unchanged conflict preserves reviewed resolutions", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  const command = ["update", "--project", data.project, "--source-dir", data.source, "--target-dir", data.target];
-  await assert.rejects(main(command), /存在不能自动处理的冲突/u);
-  const conflictRoot = join(data.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0");
   const reviewed = "const version = 'site-custom';\nexport const newApi = true;\n";
-  await put(join(conflictRoot, "resolved"), "src/App.jsx", reviewed);
+  await put(site.resolutionsDir, "src/App.jsx", reviewed);
+  await assert.rejects(site.update(), /存在不能自动处理的冲突/u);
+  assert.equal(await readFile(join(site.resolutionsDir, "src/App.jsx"), "utf8"), reviewed);
 
-  await assert.rejects(main(command), /存在不能自动处理的冲突/u);
-  assert.equal(await readFile(join(conflictRoot, "resolved", "src/App.jsx"), "utf8"), reviewed);
+  await put(site.project, "src/App.jsx", "const version = 'different-custom';\n");
+  await assert.rejects(site.update(), /冲突材料.*已变化/u);
+  await assert.rejects(site.update(["--resolutions", site.resolutionsDir, "--apply"]), /冲突材料.*已变化/u);
 
-  await put(data.project, "src/App.jsx", "const version = 'different-custom';\n");
-  await assert.rejects(main(command), /冲突材料.*已变化/u);
-  await assert.rejects(main([...command, "--resolutions", join(conflictRoot, "resolved"), "--apply"]), /冲突材料.*已变化/u);
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'different-custom';\n");
-  assert.equal(await readFile(join(conflictRoot, "resolved", "src/App.jsx"), "utf8"), reviewed);
+  await put(site.project, "src/App.jsx", "const version = 'site-custom';\n");
+  await site.update(["--resolutions", site.resolutionsDir, "--apply"]);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), reviewed);
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.1.0\n");
 });
 
 test("multiple conflicts in one file are reported as reviewable conflicts", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
+  const site = await createUpdaterFixture(context);
   await Promise.all([
-    put(data.source, "src/App.jsx", "const first = 'base';\nconst gap = true;\nconst second = 'base';\n"),
-    put(data.target, "src/App.jsx", "const first = 'target';\nconst gap = true;\nconst second = 'target';\n"),
-    put(data.project, "src/App.jsx", "const first = 'site';\nconst gap = true;\nconst second = 'site';\n"),
+    put(site.source, "src/App.jsx", "const first = 'base';\nconst gap = true;\nconst second = 'base';\n"),
+    put(site.target, "src/App.jsx", "const first = 'target';\nconst gap = true;\nconst second = 'target';\n"),
+    put(site.project, "src/App.jsx", "const first = 'site';\nconst gap = true;\nconst second = 'site';\n"),
   ]);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-    ]),
-    /存在不能自动处理的冲突/u,
-  );
-  const conflicts = JSON.parse(await readFile(join(
-    data.project,
-    ".fonscape-update",
-    "conflicts",
-    "1.0.0-to-1.1.0",
-    "conflicts.json",
-  ), "utf8"));
-  assert.deepEqual(conflicts.conflicts, [{ path: "src/App.jsx", reason: "three-way-merge-conflict" }]);
+  await assert.rejects(site.update(), /存在不能自动处理的冲突/u);
+  assert.deepEqual((await readJson(join(site.conflictRoot, "conflicts.json"))).conflicts, [
+    { path: "src/App.jsx", reason: "three-way-merge-conflict" },
+  ]);
 });
 
-test("explicit keep choices preserve current auto-merges and conflicts", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  const currentStyles = await readFile(join(data.project, "src/styles.css"), "utf8");
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--keep", "src/App.jsx",
-    "--keep", "src/styles.css",
-    "--apply",
-  ]);
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'site-custom';\n");
-  assert.equal(await readFile(join(data.project, "src/styles.css"), "utf8"), currentStyles);
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.1.0\n");
+test("keep rejects unsafe or unrelated paths, preserves auto-merges, and overrides matching resolutions", async (context) => {
+  const site = await createUpdaterFixture(context);
+  await assert.rejects(site.update(["--keep", "../outside"]), /不安全的路径/u);
+  await assert.rejects(site.update(["--keep", "src/not-in-plan.js"]), /不在升级计划中/u);
+
+  await put(site.project, "src/App.jsx", "const version = 'site-custom';\n");
+  const currentStyles = await readFile(join(site.project, "src/styles.css"), "utf8");
+  await assert.rejects(site.update(), /存在不能自动处理的冲突/u);
+  await put(site.resolutionsDir, "src/App.jsx", "const version = 'resolved';\n");
+  await site.update(["--keep", "src/App.jsx", "--keep", "src/styles.css", "--resolutions", site.resolutionsDir, "--apply"]);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'site-custom';\n");
+  assert.equal(await readFile(join(site.project, "src/styles.css"), "utf8"), currentStyles);
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.1.0\n");
 });
 
 test("missing marker always rejects while an existing marker validates explicit --from", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await rm(join(data.project, ".fonscape-version"));
-  const command = [
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
+  const site = await createUpdaterFixture(context);
+  await rm(join(site.project, ".fonscape-version"));
+  await assert.rejects(site.update(), /未找到 \.fonscape-version/u);
+  await assert.rejects(site.update(["--from", "1.0.0"]), /无法安全确定当前主题版本/u);
+  await writeFile(join(site.project, ".fonscape-version"), "1.0.0\n");
+  await site.update(["--from", "1.0.0"]);
+  await writeFile(join(site.project, ".fonscape-version"), "1.1.0\n");
+  await assert.rejects(site.update(["--from", "1.0.0"]), /与已安装的 \.fonscape-version 版本 1\.1\.0 不一致/u);
+});
+
+test("symlinks at project, state, migration, and user-content boundaries are rejected before writing", async (context) => {
+  await context.test("project root", async () => {
+    const site = await createUpdaterFixture(context);
+    const alias = join(site.root, "project-alias");
+    await symlink(site.project, alias);
+    await assert.rejects(site.update(["--apply"], alias), /项目根目录不能是符号链接/u);
+  });
+
+  await context.test("updater state directory", async () => {
+    const site = await createUpdaterFixture(context);
+    const outside = join(site.root, "outside-state");
+    await mkdir(outside);
+    await symlink(outside, join(site.project, ".fonscape-update"));
+    await assert.rejects(site.update(["--apply"]), /升级状态目录不能是符号链接/u);
+    assert.deepEqual(await readdir(outside), []);
+  });
+
+  await context.test("migration storage", async () => {
+    const site = await createUpdaterFixture(context);
+    const outside = join(site.root, "outside-migration.sql");
+    await writeFile(outside, "SELECT 1;\n");
+    await mkdir(join(site.project, "migrations"));
+    await symlink(outside, join(site.project, "migrations/0001_installation_history.sql"));
+    await assert.rejects(site.update(), /源目录不能包含符号链接：migrations\/0001_installation_history\.sql/u);
+  });
+
+  await context.test("user-content parent", async () => {
+    const site = await createUpdaterFixture(context);
+    const outside = join(site.root, "outside-content");
+    await mkdir(outside);
+    await rm(join(site.project, "src/content"), { recursive: true, force: true });
+    await symlink(outside, join(site.project, "src/content"));
+    await assert.rejects(site.update(["--apply"]), /受管理路径不能经过符号链接：src\/content\/friends\.json/u);
+    assert.deepEqual(await readdir(outside), []);
+    await assert.rejects(access(join(site.project, ".fonscape-update")), { code: "ENOENT" });
+  });
+});
+
+test("target manifest enforces seed ownership, mandatory user paths, and managed .env.example", async (context) => {
+  const cases = [
+    {
+      name: "seed rejects .env",
+      mutate: async (site) => {
+        const path = join(site.target, "fonscape.manifest.json");
+        const manifest = await readJson(path);
+        manifest.ownership.seed.push(".env");
+        await writeJson(path, manifest);
+        await put(site.target, ".env", "SHOULD_NOT_BE_SCAFFOLDED=1\n");
+      },
+      pattern: /ownership\.seed 只能包含/u,
+    },
+    {
+      name: "mandatory user path public/audio/**",
+      mutate: async (site) => {
+        const path = join(site.target, "fonscape.manifest.json");
+        const manifest = await readJson(path);
+        manifest.ownership.user = manifest.ownership.user.filter((entry) => entry !== "public/audio/**");
+        await writeJson(path, manifest);
+      },
+      pattern: /ownership\.user 缺少受保护路径：public\/audio\/\*\*/u,
+    },
+    {
+      name: "exact .env.example must be merge or theme",
+      mutate: async (site) => {
+        const path = join(site.target, "fonscape.manifest.json");
+        const manifest = await readJson(path);
+        manifest.ownership.merge = manifest.ownership.merge.filter((entry) => entry !== ".env.example");
+        await writeJson(path, manifest);
+      },
+      pattern: /必须将精确 \.env\.example 声明为 merge 或 theme/u,
+    },
   ];
-  await assert.rejects(main(command), /未找到 \.fonscape-version/u);
-  await assert.rejects(main([...command, "--from", "1.0.0"]), /无法安全确定当前主题版本/u);
-  await writeFile(join(data.project, ".fonscape-version"), "1.0.0\n");
-  await main([...command, "--from", "1.0.0"]);
-  await writeFile(join(data.project, ".fonscape-version"), "1.1.0\n");
-  await assert.rejects(main([...command, "--from", "1.0.0"]), /与已安装的 \.fonscape-version 版本 1\.1\.0 不一致/u);
-});
-
-test("project and updater state symlinks are rejected before any write", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  const projectAlias = join(data.root, "project-alias");
-  await symlink(data.project, projectAlias);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", projectAlias,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-      "--apply",
-    ]),
-    /项目根目录不能是符号链接/u,
-  );
-
-  const outside = join(data.root, "outside-state");
-  await mkdir(outside);
-  await symlink(outside, join(data.project, ".fonscape-update"));
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-      "--apply",
-    ]),
-    /升级状态目录不能是符号链接/u,
-  );
-  assert.deepEqual(await readdir(outside), []);
-});
-
-test("seed and mandatory user ownership are enforced by the target manifest", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  const manifestPath = join(data.target, "fonscape.manifest.json");
-  const manifest = await readJson(manifestPath);
-  manifest.ownership.seed.push(".env");
-  await writeJson(manifestPath, manifest);
-  await put(data.target, ".env", "SHOULD_NOT_BE_SCAFFOLDED=1\n");
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-    ]),
-    /ownership\.seed 只能包含/u,
-  );
-
-  const second = await fixture();
-  context.after(() => rm(second.root, { recursive: true, force: true }));
-  const secondManifestPath = join(second.target, "fonscape.manifest.json");
-  const secondManifest = await readJson(secondManifestPath);
-  secondManifest.ownership.user = secondManifest.ownership.user.filter((pattern) => pattern !== "public/audio/**");
-  await writeJson(secondManifestPath, secondManifest);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", second.project,
-      "--source-dir", second.source,
-      "--target-dir", second.target,
-    ]),
-    /ownership\.user 缺少受保护路径：public\/audio\/\*\*/u,
-  );
-});
-
-test("the target manifest must manage the public env example outside user ownership", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  const manifestPath = join(data.target, "fonscape.manifest.json");
-  const manifest = await readJson(manifestPath);
-  manifest.ownership.merge = manifest.ownership.merge.filter((pattern) => pattern !== ".env.example");
-  await writeJson(manifestPath, manifest);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-    ]),
-    /必须将精确 \.env\.example 声明为 merge 或 theme/u,
-  );
+  for (const item of cases) {
+    await context.test(item.name, async () => {
+      const site = await createUpdaterFixture(context);
+      await item.mutate(site);
+      await assert.rejects(site.update(), item.pattern);
+    });
+  }
 });
 
 test("source and target package versions must match the requested versions", async (context) => {
-  const sourceMismatch = await fixture();
-  context.after(() => rm(sourceMismatch.root, { recursive: true, force: true }));
-  const sourcePackage = await readJson(join(sourceMismatch.source, "package.json"));
-  sourcePackage.version = "9.9.9";
-  await writeJson(join(sourceMismatch.source, "package.json"), sourcePackage);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", sourceMismatch.project,
-      "--source-dir", sourceMismatch.source,
-      "--target-dir", sourceMismatch.target,
-    ]),
-    /来源目录 package\.json 版本 9\.9\.9 与来源版本 1\.0\.0 不一致/u,
-  );
-
-  const sourceMarkerMismatch = await fixture();
-  context.after(() => rm(sourceMarkerMismatch.root, { recursive: true, force: true }));
-  await writeFile(join(sourceMarkerMismatch.source, ".fonscape-version"), "0.9.0\n");
-  await assert.rejects(
-    main([
-      "update",
-      "--project", sourceMarkerMismatch.project,
-      "--source-dir", sourceMarkerMismatch.source,
-      "--target-dir", sourceMarkerMismatch.target,
-    ]),
-    /来源目录 marker 版本 0\.9\.0 与来源版本 1\.0\.0 不一致/u,
-  );
-
-  const targetMismatch = await fixture();
-  context.after(() => rm(targetMismatch.root, { recursive: true, force: true }));
-  const targetPackage = await readJson(join(targetMismatch.target, "package.json"));
-  targetPackage.version = "1.1.1";
-  await writeJson(join(targetMismatch.target, "package.json"), targetPackage);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", targetMismatch.project,
-      "--source-dir", targetMismatch.source,
-      "--target-dir", targetMismatch.target,
-      "--to", "1.1.0",
-    ]),
-    /目标目录 package\.json 版本 1\.1\.1 与目标版本 1\.1\.0 不一致/u,
-  );
-
-  targetPackage.version = "1.1.0";
-  await writeJson(join(targetMismatch.target, "package.json"), targetPackage);
-  const targetManifest = await readJson(join(targetMismatch.target, "fonscape.manifest.json"));
-  targetManifest.version = "1.0.0";
-  await writeJson(join(targetMismatch.target, "fonscape.manifest.json"), targetManifest);
-  await assert.rejects(
-    main([
-      "update",
-      "--project", targetMismatch.project,
-      "--source-dir", targetMismatch.source,
-      "--target-dir", targetMismatch.target,
-      "--to", "1.1.0",
-    ]),
-    /manifest 版本 1\.0\.0 与目标版本 1\.1\.0 不一致/u,
-  );
-});
-
-test("a symlinked user-content parent is rejected before backup reads it", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  const outside = join(data.root, "outside-content");
-  await mkdir(outside);
-  await rm(join(data.project, "src/content"), { recursive: true, force: true });
-  await symlink(outside, join(data.project, "src/content"));
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-      "--apply",
-    ]),
-    /受管理路径不能经过符号链接：src\/content\/friends\.json/u,
-  );
-  assert.deepEqual(await readdir(outside), []);
-  await assert.rejects(access(join(data.project, ".fonscape-update")), { code: "ENOENT" });
+  const cases = [
+    {
+      name: "source package.json",
+      mutate: async (site) => {
+        const path = join(site.source, "package.json");
+        await writeJson(path, { ...await readJson(path), version: "9.9.9" });
+      },
+      extra: [],
+      pattern: /来源目录 package\.json 版本 9\.9\.9 与来源版本 1\.0\.0 不一致/u,
+    },
+    {
+      name: "source marker",
+      mutate: (site) => writeFile(join(site.source, ".fonscape-version"), "0.9.0\n"),
+      extra: [],
+      pattern: /来源目录 marker 版本 0\.9\.0 与来源版本 1\.0\.0 不一致/u,
+    },
+    {
+      name: "target package.json",
+      mutate: async (site) => {
+        const path = join(site.target, "package.json");
+        await writeJson(path, { ...await readJson(path), version: "1.1.1" });
+      },
+      extra: ["--to", "1.1.0"],
+      pattern: /目标目录 package\.json 版本 1\.1\.1 与目标版本 1\.1\.0 不一致/u,
+    },
+    {
+      name: "target manifest",
+      mutate: async (site) => {
+        const path = join(site.target, "fonscape.manifest.json");
+        await writeJson(path, { ...await readJson(path), version: "1.0.0" });
+      },
+      extra: ["--to", "1.1.0"],
+      pattern: /manifest 版本 1\.0\.0 与目标版本 1\.1\.0 不一致/u,
+    },
+  ];
+  for (const item of cases) {
+    await context.test(item.name, async () => {
+      const site = await createUpdaterFixture(context);
+      await item.mutate(site);
+      await assert.rejects(site.update(item.extra), item.pattern);
+    });
+  }
 });
 
 test("rollback is locked and validates missing or corrupt backup material before writing", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--apply",
-  ]);
-  const backupsRoot = join(data.project, ".fonscape-update", "backups");
-  const [backupName] = await readdir(backupsRoot);
-  const backup = join(backupsRoot, backupName);
+  const site = await createUpdaterFixture(context);
+  await site.update(["--apply"]);
+  const backup = await site.latestBackup();
   const metadata = await readJson(join(backup, "backup.json"));
   const backedUp = metadata.entries.find((entry) => entry.present);
   assert.ok(backedUp);
-  const currentAfterApply = await readFile(join(data.project, backedUp.path), "utf8");
-  const lockPath = join(data.project, ".fonscape-update", "update.lock");
+  const currentAfterApply = await readFile(join(site.project, backedUp.path), "utf8");
+  const lockPath = join(site.project, ".fonscape-update", "update.lock");
   await writeFile(lockPath, "held\n");
-  await assert.rejects(
-    main(["update", "--project", data.project, "--rollback", relative(data.project, backup)]),
-    /另一个 Fonscape 升级进程正在运行/u,
-  );
-  assert.equal(await readFile(join(data.project, backedUp.path), "utf8"), currentAfterApply);
+  await assert.rejects(site.rollback(backup), /另一个 Fonscape 升级进程正在运行/u);
+  assert.equal(await readFile(join(site.project, backedUp.path), "utf8"), currentAfterApply);
   await rm(lockPath);
 
   await rm(join(backup, "files", backedUp.path));
-  await assert.rejects(
-    main(["update", "--project", data.project, "--rollback", relative(data.project, backup)]),
-    /备份文件缺失或不是普通文件/u,
-  );
-  assert.equal(await readFile(join(data.project, backedUp.path), "utf8"), currentAfterApply);
+  await assert.rejects(site.rollback(backup), /备份文件缺失或不是普通文件/u);
+  assert.equal(await readFile(join(site.project, backedUp.path), "utf8"), currentAfterApply);
 
-  const corrupt = await fixture();
-  context.after(() => rm(corrupt.root, { recursive: true, force: true }));
-  await main([
-    "update",
-    "--project", corrupt.project,
-    "--source-dir", corrupt.source,
-    "--target-dir", corrupt.target,
-    "--apply",
-  ]);
-  const corruptBackupsRoot = join(corrupt.project, ".fonscape-update", "backups");
-  const [corruptBackupName] = await readdir(corruptBackupsRoot);
-  const corruptBackup = join(corruptBackupsRoot, corruptBackupName);
+  const corrupt = await createUpdaterFixture(context);
+  await corrupt.update(["--apply"]);
+  const corruptBackup = await corrupt.latestBackup();
   await writeJson(join(corruptBackup, "backup.json"), {
     schemaVersion: 1,
     fromVersion: "1.0.0",
@@ -690,143 +480,38 @@ test("rollback is locked and validates missing or corrupt backup material before
     previousVersion: "1.0.0\n",
     entries: [{ path: "../escape.txt", present: false, mode: null }],
   });
-  await assert.rejects(
-    main(["update", "--project", corrupt.project, "--rollback", relative(corrupt.project, corruptBackup)]),
-    /不安全的路径/u,
-  );
+  await assert.rejects(corrupt.rollback(corruptBackup), /不安全的路径/u);
 });
 
-test("keep rejects unsafe or unrelated paths and can override a matching resolution", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  const command = [
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-  ];
-  await assert.rejects(main([...command, "--keep", "../outside"]), /不安全的路径/u);
-  await assert.rejects(main([...command, "--keep", "src/not-in-plan.js"]), /不在升级计划中/u);
-
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  await assert.rejects(main(command), /存在不能自动处理的冲突/u);
-  const resolutions = join(data.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
-  await put(resolutions, "src/App.jsx", "const version = 'resolved';\n");
-  await main([...command, "--keep", "src/App.jsx", "--resolutions", resolutions, "--apply"]);
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'site-custom';\n");
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.1.0\n");
-});
-
-test("take-incoming is repeatable and turns conflicts into incoming writes", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  await put(data.project, "src/styles.css", "body { color: green; }\n/* unchanged one */\n/* unchanged two */\nmain { padding: 3rem; }\n");
-  const command = [
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--take-incoming", "src/App.jsx",
-    "--take-incoming", "src/styles.css",
-    "--apply",
-  ];
-  await main(command);
-  assert.equal(await readFile(join(data.project, "src/App.jsx"), "utf8"), "const version = 'new';\n");
-  assert.equal(await readFile(join(data.project, "src/styles.css"), "utf8"), await readFile(join(data.target, "src/styles.css"), "utf8"));
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.1.0\n");
-});
-
-test("take-incoming turns a removed incoming file into a delete and rejects unsafe or stale choices", async (context) => {
-  const data = await fixture();
-  context.after(() => rm(data.root, { recursive: true, force: true }));
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-      "--take-incoming", "../outside",
-    ]),
-    /不安全的路径/u,
-  );
-  await assert.rejects(
-    main([
-      "update",
-      "--project", data.project,
-      "--source-dir", data.source,
-      "--target-dir", data.target,
-      "--take-incoming", "src/App.jsx",
-    ]),
-    /不是当前未解决冲突/u,
-  );
-
-  await put(data.project, "src/App.jsx", "const version = 'site-custom';\n");
-  await rm(join(data.target, "src/App.jsx"));
-  await main([
-    "update",
-    "--project", data.project,
-    "--source-dir", data.source,
-    "--target-dir", data.target,
-    "--take-incoming", "src/App.jsx",
-    "--apply",
-  ]);
-  await assert.rejects(access(join(data.project, "src/App.jsx")), { code: "ENOENT" });
-  assert.equal(await readFile(join(data.project, ".fonscape-version"), "utf8"), "1.1.0\n");
-});
-
-test("take-incoming rejects conflicts already selected by keep or resolutions", async (context) => {
-  const kept = await fixture();
-  context.after(() => rm(kept.root, { recursive: true, force: true }));
-  await put(kept.project, "src/App.jsx", "const version = 'site-custom';\n");
-  await assert.rejects(
-    main([
-      "update",
-      "--project", kept.project,
-      "--source-dir", kept.source,
-      "--target-dir", kept.target,
-      "--keep", "src/App.jsx",
-      "--take-incoming", "src/App.jsx",
-    ]),
-    /不是当前未解决冲突/u,
-  );
-
-  const resolved = await fixture();
-  context.after(() => rm(resolved.root, { recursive: true, force: true }));
-  await put(resolved.project, "src/App.jsx", "const version = 'site-custom';\n");
-  const command = [
-    "update",
-    "--project", resolved.project,
-    "--source-dir", resolved.source,
-    "--target-dir", resolved.target,
-  ];
-  await assert.rejects(main(command), /存在不能自动处理的冲突/u);
-  const resolutions = join(resolved.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
-  await put(resolutions, "src/App.jsx", "const version = 'resolved';\n");
-  await assert.rejects(
-    main([...command, "--resolutions", resolutions, "--take-incoming", "src/App.jsx"]),
-    /--take-incoming 与 --resolutions 同时指定了冲突文件/u,
-  );
-
-  const mixed = await fixture();
-  context.after(() => rm(mixed.root, { recursive: true, force: true }));
+test("take-incoming writes or deletes resolved conflicts and supports mixed resolutions", async (context) => {
+  const mixed = await createUpdaterFixture(context);
   await put(mixed.project, "src/App.jsx", "const version = 'site-custom';\n");
   await put(mixed.project, "src/styles.css", "body { color: green; }\n/* unchanged one */\n/* unchanged two */\nmain { padding: 3rem; }\n");
-  const mixedCommand = [
-    "update",
-    "--project", mixed.project,
-    "--source-dir", mixed.source,
-    "--target-dir", mixed.target,
-  ];
-  await assert.rejects(main(mixedCommand), /存在不能自动处理的冲突/u);
-  const mixedResolutions = join(mixed.project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
-  await put(mixedResolutions, "src/styles.css", "body { color: resolved; }\n/* unchanged one */\n/* unchanged two */\nmain { padding: 3rem; }\n");
-  await main([
-    ...mixedCommand,
-    "--take-incoming", "src/App.jsx",
-    "--resolutions", mixedResolutions,
-    "--apply",
-  ]);
+  await assert.rejects(mixed.update(), /存在不能自动处理的冲突/u);
+  await put(mixed.resolutionsDir, "src/styles.css", "body { color: resolved; }\n/* unchanged one */\n/* unchanged two */\nmain { padding: 3rem; }\n");
+  await mixed.update(["--take-incoming", "src/App.jsx", "--resolutions", mixed.resolutionsDir, "--apply"]);
   assert.equal(await readFile(join(mixed.project, "src/App.jsx"), "utf8"), "const version = 'new';\n");
   assert.equal(await readFile(join(mixed.project, "src/styles.css"), "utf8"), "body { color: resolved; }\n/* unchanged one */\n/* unchanged two */\nmain { padding: 3rem; }\n");
+
+  const deleted = await createUpdaterFixture(context);
+  await put(deleted.project, "src/App.jsx", "const version = 'site-custom';\n");
+  await rm(join(deleted.target, "src/App.jsx"));
+  await deleted.update(["--take-incoming", "src/App.jsx", "--apply"]);
+  await assert.rejects(access(join(deleted.project, "src/App.jsx")), { code: "ENOENT" });
+  assert.equal(await readFile(join(deleted.project, ".fonscape-version"), "utf8"), "1.1.0\n");
+});
+
+test("take-incoming rejects unsafe, stale, or already-selected conflicts", async (context) => {
+  const site = await createUpdaterFixture(context);
+  await assert.rejects(site.update(["--take-incoming", "../outside"]), /不安全的路径/u);
+  await assert.rejects(site.update(["--take-incoming", "src/App.jsx"]), /不是当前未解决冲突/u);
+
+  await put(site.project, "src/App.jsx", "const version = 'site-custom';\n");
+  await assert.rejects(site.update(["--keep", "src/App.jsx", "--take-incoming", "src/App.jsx"]), /不是当前未解决冲突/u);
+  await assert.rejects(site.update(), /存在不能自动处理的冲突/u);
+  await put(site.resolutionsDir, "src/App.jsx", "const version = 'resolved';\n");
+  await assert.rejects(
+    site.update(["--resolutions", site.resolutionsDir, "--take-incoming", "src/App.jsx"]),
+    /--take-incoming 与 --resolutions 同时指定了冲突文件/u,
+  );
 });

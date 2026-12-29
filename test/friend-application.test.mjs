@@ -148,21 +148,19 @@ test("friends UI omits owner from the template and restricts the copy action to 
       });
     };
 
-    const actionLabels = () => [...document.querySelectorAll(".comment-actions button")].map((item) => item.textContent.trim());
+    const copyButton = () => document.querySelector('.comment-actions button[aria-label="复制友链 JSON"]');
     const admin = { id: "admin-1", username: "admin", nickname: "博主", role: "admin", status: "active", unreadReplies: 0, unreadAdminComments: 0, avatarUrl: null, avatarUpdatedAt: null, createdAt: 1 };
     const member = { id: "member-1", username: "member", nickname: "读者", role: "member", status: "active", unreadReplies: 0, unreadAdminComments: 0, avatarUrl: null, avatarUpdatedAt: null, createdAt: 1 };
 
     await renderWithViewer(admin, makeComment("c-valid", validBlock, true));
-    await waitFor(() => {
-      assert.deepEqual(actionLabels(), ["回复", "删除", "复制友链 JSON"]);
-    });
-    assert.equal(document.querySelector('.comment-actions button[aria-label="复制友链 JSON"]')?.getAttribute("aria-live"), "polite");
+    await waitFor(() => assert.ok(copyButton()));
+    assert.equal(copyButton().getAttribute("aria-live"), "polite");
 
     await renderWithViewer(member, makeComment("c-valid", validBlock, true));
-    assert.deepEqual(actionLabels(), ["回复", "删除"]);
+    assert.equal(copyButton(), null);
 
     await renderWithViewer(admin, makeComment("c-plain", "普通评论", true));
-    assert.deepEqual(actionLabels(), ["回复", "删除"]);
+    assert.equal(copyButton(), null);
   } finally {
     if (root) await act(async () => root.unmount());
     restoreFetch();

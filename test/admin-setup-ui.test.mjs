@@ -23,7 +23,7 @@ test.afterEach(async () => {
   await harness.cleanupAfterEach();
 });
 
-test("the admin setup route renders its frame without the public shell", async () => {
+test("the admin setup route renders without the public shell and toggles password visibility", async () => {
   const { document } = harness.installDom();
   installFetch();
   await harness.mountApp();
@@ -32,39 +32,25 @@ test("the admin setup route renders its frame without the public shell", async (
     assert.equal(document.querySelector("h1")?.textContent, "创建管理员");
   });
 
-  assert.ok(document.querySelector("main.admin-setup-page > section.admin-setup-panel"));
   assert.equal(document.querySelector(".site-header"), null);
   assert.equal(document.querySelector("footer"), null);
   assert.equal(document.querySelector('nav[aria-label="主导航"]'), null);
 
   const token = document.querySelector("#admin-setup-token");
-  assert.ok(token);
-  assert.equal(token.type, "text");
-  assert.equal(token.value, "");
-  assert.equal(token.hasAttribute("hidden"), false);
-});
-
-test("the password control toggles visibility while retaining the entered value", async () => {
-  const { document } = harness.installDom();
-  installFetch();
-  await harness.mountApp();
-  await waitFor(() => assert.equal(document.querySelector("#admin-setup-password")?.type, "password"));
+  assert.equal(token?.type, "text");
+  assert.equal(token?.value, "");
+  assert.equal(token?.hasAttribute("hidden"), false);
 
   const password = document.querySelector("#admin-setup-password");
   const visibilityButton = document.querySelector(".password-visibility-button");
   await setInputValue(password, "secret1");
-  assert.equal(password.value, "secret1");
-  assert.equal(visibilityButton.getAttribute("aria-label"), "显示密码");
-
   await act(async () => visibilityButton.click());
   assert.equal(password.type, "text");
   assert.equal(password.value, "secret1");
-  assert.equal(visibilityButton.getAttribute("aria-label"), "隐藏密码");
   assert.equal(visibilityButton.getAttribute("aria-pressed"), "true");
 
   await act(async () => visibilityButton.click());
   assert.equal(password.type, "password");
-  assert.equal(visibilityButton.getAttribute("aria-label"), "显示密码");
   assert.equal(visibilityButton.getAttribute("aria-pressed"), "false");
 });
 

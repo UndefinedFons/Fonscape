@@ -123,14 +123,11 @@ test("invalid or duplicate frontmatter is rejected during the build", () => {
   assert.throws(() => parsePost("broken.md", '---\ntitle: A\ndate: 2026-07-30\ncategory: 开发\nmusic: {"src":"/audio/a.mp3"}\n---\nBody'), /必须配置 title 和 artist/u);
 });
 
-test("required content labels must be non-empty strings", () => {
+test("required and optional content fields enforce their declared types", () => {
   assert.throws(
     () => parsePost("broken.md", '---\ntitle: {"unexpected":"object"}\ndate: 2026-07-30\ncategory: 开发\n---\nBody'),
     /title 必须是非空字符串/u,
   );
-});
-
-test("optional content fields reject values that cannot be rendered or used as their declared types", () => {
   const post = (field) => `---\ntitle: Post\ndate: 2026-07-30\ncategory: 记录\n${field}\n---\nBody`;
   const music = (field) => `---\ndate: 2026-07-30\nkind: 歌曲\n${field}\n---\nBody`;
   for (const field of ["excerpt", "image", "cardPosition", "slug"]) {
@@ -263,20 +260,17 @@ test("mixed content can be ordered by time without grouping by type", () => {
   assert.doesNotThrow(() => assertUniqueEntries(music, "音乐", (entry) => `${entry.section}/${entry.slug}`));
 });
 
-test("home content leaves the featured area empty when no article is pinned", () => {
-  const result = getHomeContent([
+test("home content leaves unpinned sites empty, orders explicit pins, and limits each feed", () => {
+  const empty = getHomeContent([
     { slug: "new", date: "2026-08-02", featured: false },
     { slug: "old", date: "2026-08-01", featured: false },
   ], [], {});
+  assert.deepEqual(empty.featuredPosts, []);
+  assert.deepEqual(empty.recentPosts.map((post) => post.slug), ["new", "old"]);
+  assert.deepEqual(empty.latestPoems, []);
+  assert.deepEqual(empty.latestMusic, []);
+  assert.equal(empty.musicCount, 0);
 
-  assert.deepEqual(result.featuredPosts, []);
-  assert.deepEqual(result.recentPosts.map((post) => post.slug), ["new", "old"]);
-  assert.deepEqual(result.latestPoems, []);
-  assert.deepEqual(result.latestMusic, []);
-  assert.equal(result.musicCount, 0);
-});
-
-test("home content keeps explicit featured ordering and limits each feed", () => {
   const posts = Array.from({ length: 7 }, (_, index) => ({
     slug: `post-${index}`,
     date: `2026-08-${String(index + 1).padStart(2, "0")}`,

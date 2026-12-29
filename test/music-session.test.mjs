@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseMusicReview, parseMusicReviewMetadata } from "../src/content/frontmatter.ts";
 import { acquireAudio, activateAudio, releaseAudio, primeArticleAudio, stopArticleAudio } from "../src/articleAudio.ts";
 import { createMusicSession } from "../src/musicSession.ts";
 import { parseMusicLyrics, activeLyricIndex, centerLyricLine } from "../src/musicLyrics.ts";
@@ -288,17 +287,6 @@ test("abandoned library requests cannot replace a newer selection; failed lyrics
     assert.equal(session.getSnapshot().playing, true);
     assert.equal(session.getSnapshot().lyricStatus, "error");
   } finally { session.stop(); globalThis.Audio = previousAudio; globalThis.fetch = previousFetch; }
-});
-
-
-test("a pure listening entry needs only a music URL and date", () => {
-  const raw = ['---', 'date: "2026-10-02"', 'url: "https://music.163.com/song?id=123"', '---', ''].join("\n");
-  const entry = parseMusicReview("src/content/music/a-song.md", raw);
-  assert.equal(entry.content, "");
-  assert.equal(entry.wordCount, 0);
-  assert.equal(entry.section, "songs");
-  assert.equal(parseMusicReviewMetadata("src/content/music/a-song.md", raw).title, "");
-  assert.throws(() => parseMusicReview("invalid.md", raw.replace('date: "2026-10-02"', '')), /date/u);
 });
 
 

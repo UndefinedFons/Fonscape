@@ -1,10 +1,12 @@
 import { createClient } from "@libsql/client";
-import { migrateTurso } from "../../scripts/migrate-turso.ts";
+import { migrateTurso, readMigrations } from "../../scripts/migrate-turso.ts";
 import { createTursoD1Database } from "../../server/turso-d1.ts";
+
+const cachedMigrations = readMigrations();
 
 export async function migratedDatabase() {
   const client = createClient({ url: ":memory:" });
-  await migrateTurso({ client, apply: true });
+  await migrateTurso({ client, apply: true, migrations: await cachedMigrations });
   return { client, db: createTursoD1Database({ client }) };
 }
 

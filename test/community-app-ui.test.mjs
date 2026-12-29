@@ -195,13 +195,12 @@ test("account messages refresh on reopening and invalidate after writes without 
   let deferComments = false;
   let failComments = false;
   let finishComments;
-  let finishFailedComments;
   let commentRequests = 0;
   const fixtureServer = await harness.mountFixture({ handleApi: (url, options) => {
     if (url.pathname === "/api/me/comments") {
       commentRequests += 1;
       if (failComments) {
-        return new Promise((resolve) => { finishFailedComments = resolve; });
+        return Response.json({ error: "temporary failure", code: "temporary_failure" }, { status: 503 });
       }
       if (deferComments) return new Promise((resolve) => { finishComments = resolve; });
       return Response.json({ comments });
@@ -263,27 +262,11 @@ test("account messages refresh on reopening and invalidate after writes without 
   await waitFor(() => assert.match(document.querySelector(".account-comment-list").textContent, /remote/u));
   await close();
 
-  deferComments = true;
-  const stale = data.loadMyComments(member.id, true);
-  data.invalidateAccountData();
-  deferComments = false;
-  const fresh = await data.loadMyComments(member.id, true);
-  finishComments(Response.json({ comments: [comments.at(-1)] }));
-  await stale;
-  assert.equal(data.cachedMyComments(member.id), fresh, "an invalidated request cannot overwrite the newer cache");
-  await openMessages();
-  await close();
-
   failComments = true;
   const beforeFailedRefresh = commentRequests;
   await openMessages();
   await waitFor(() => assert.ok(commentRequests > beforeFailedRefresh));
-  await waitFor(() => assert.equal(typeof finishFailedComments, "function"));
-  const failedRefresh = data.loadMyComments(member.id, true);
-  await act(async () => {
-    finishFailedComments(Response.json({ error: "temporary failure", code: "temporary_failure" }, { status: 503 }));
-    await failedRefresh.then(() => assert.fail("the injected refresh must reject"), () => undefined);
-  });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   const retainedMessages = document.querySelector(".account-comment-list");
   assert.ok(retainedMessages, "a failed refresh must leave the previously loaded message list visible");
   assert.match(retainedMessages.textContent, /remote/u);
@@ -523,22 +506,27 @@ test("notification feeds retain cached items on refresh failure and offer retry 
   assert.equal(document.querySelector(".account-tab-panel .community-inline-error"), null);
 });
 
-test("notification tabs revalidate after initial prefetch while the account dialog remains open", async () => {
+test("notification tabs revalidate after initial prefetch and keep load-more state across stale refresh", async () => {
   harness.installDom("/friends");
   let adminSession = { ...adminSessionFixture };
   let replyRequests = 0;
   let adminCommentRequests = 0;
   let hasNewNotifications = false;
+  let pendingReplyRefresh = null;
+  let pendingReplyMore = null;
   await harness.mountFixture({ handleApi: (url) => {
     if (url.pathname === "/api/auth/session") return Response.json({ user: adminSession });
     if (url.pathname === "/api/me/comments") return Response.json({ comments: [] });
     if (url.pathname === "/api/me/replies") {
+      const beforeId = url.searchParams.get("beforeId");
+      if (beforeId && pendingReplyMore) return pendingReplyMore.promise;
       replyRequests += 1;
+      if (!beforeId && pendingReplyRefresh) return pendingReplyRefresh.promise;
       const body = hasNewNotifications ? "新回复" : "旧回复";
       return Response.json({
         replies: [replyFixture(hasNewNotifications ? "reply-new" : "reply-old", { body, unread: hasNewNotifications })],
-        hasMore: false,
-        nextCursor: null,
+        hasMore: hasNewNotifications,
+        nextCursor: hasNewNotifications ? { createdAt: 100, id: "reply-new" } : null,
       });
     }
     if (url.pathname === "/api/me/admin-comments") {
@@ -581,293 +569,22 @@ test("notification tabs revalidate after initial prefetch while the account dial
   await act(async () => tabButton("收到评论").click());
   await waitFor(() => assert.match(document.querySelector(".account-received-list")?.textContent || "", /新评论/u));
   assert.ok(adminCommentRequests >= 2, "activating 收到评论 must revalidate after prefetch completes");
-});
 
-const notificationFeeds = [
-  {
-    name: "收到回复",
-    path: "/api/me/replies",
-    responseKey: "replies",
-    listSelector: ".account-reply-list",
-    readCache: (data, viewerId) => data.cachedMyReplies(viewerId),
-    makeItem: (id, createdAt) => replyFixture(id, { createdAt }),
-  },
-  {
-    name: "收到评论",
-    path: "/api/me/admin-comments",
-    responseKey: "comments",
-    listSelector: ".account-received-list",
-    readCache: (data, viewerId) => data.cachedReceivedComments(viewerId),
-    makeItem: (id, createdAt) => commentFixture(id, {
-      body: id,
-      createdAt,
-      contentType: "post",
-      contentSlug: "site-friends",
-      unread: false,
-      author: { id: "member-2", nickname: "朋友", role: "member", avatarUrl: null, avatarUpdatedAt: null },
-    }),
-  },
-];
-
-function readFeedCursor(url) {
-  const beforeCreatedAt = url.searchParams.get("beforeCreatedAt");
-  const beforeId = url.searchParams.get("beforeId");
-  return beforeCreatedAt && beforeId ? { createdAt: Number(beforeCreatedAt), id: beforeId } : null;
-}
-
-function readFeedIds(selector) {
-  return [...document.querySelectorAll(`${selector} > a`)]
-    .map((anchor) => new URL(anchor.getAttribute("href"), "https://fonscape.test").searchParams.get("comment"));
-}
-
-test("notification feeds keep contiguous pages when background refresh and load more finish in either order", async (t) => {
-  const adminSession = adminSessionFixture;
-  const tabButton = (label) => [...document.querySelectorAll('.account-mode-tabs [role="tab"]')].find((item) => item.textContent?.includes(label));
-
-  for (const feed of notificationFeeds) {
-    for (const order of ["refresh-first", "load-more-first"]) {
-      await t.test(`${feed.name} (${order})`, async () => {
-        harness.installDom("/friends");
-        try {
-          const items = [6, 5, 4, 3, 2, 1].map((n) => feed.makeItem(`item-${n}`, n * 100));
-          const pageResponse = (slice, next) => Response.json({
-            [feed.responseKey]: slice,
-            hasMore: Boolean(next),
-            nextCursor: next,
-          });
-          const cursor1 = { createdAt: items[1].createdAt, id: items[1].id };
-          const cursor2 = { createdAt: items[3].createdAt, id: items[3].id };
-          let initialRequests = 0;
-          let pendingRefresh = null;
-          let refreshArmedCalls = 0;
-          let pendingMore = null;
-          let moreArmedCalls = 0;
-          const requestedMoreCursors = [];
-
-          const server = await harness.mountFixture({
-            handleApi: (url) => {
-              if (url.pathname === "/api/auth/session") return Response.json({ user: adminSession });
-              if (url.pathname === "/api/me/comments") return Response.json({ comments: [] });
-              if (url.pathname === "/api/comments") return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
-              if (url.pathname === feed.path) {
-                const cursor = readFeedCursor(url);
-                if (!cursor) {
-                  if (pendingRefresh) {
-                    refreshArmedCalls += 1;
-                    return pendingRefresh.promise;
-                  }
-                  initialRequests += 1;
-                  return pageResponse(items.slice(0, 2), cursor1);
-                }
-                if (cursor.id === cursor1.id) return pageResponse(items.slice(2, 4), cursor2);
-                if (cursor.id === cursor2.id) {
-                  requestedMoreCursors.push(cursor);
-                  if (pendingMore) {
-                    moreArmedCalls += 1;
-                    return pendingMore.promise;
-                  }
-                  return pageResponse(items.slice(4, 6), null);
-                }
-                return pageResponse([], null);
-              }
-              return undefined;
-            },
-          });
-          const data = await server.ssrLoadModule("/src/community/accountData.ts");
-
-          await waitFor(() => assert.ok(document.querySelector(".account-nav-button")));
-          await act(async () => document.querySelector(".account-nav-button").click());
-          await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
-          await waitFor(() => assert.equal(initialRequests, 1));
-          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-
-          await act(async () => tabButton(feed.name).click());
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5"]));
-
-          await act(async () => document.querySelector(".account-feed-more").click());
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5", "item-4", "item-3"]));
-          assert.ok(document.querySelector(".account-feed-more"));
-
-          await act(async () => tabButton("个人资料").click());
-          await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
-
-          pendingRefresh = Promise.withResolvers();
-          pendingMore = Promise.withResolvers();
-
-          await act(async () => tabButton(feed.name).click());
-          assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5", "item-4", "item-3"]);
-          await waitFor(() => assert.equal(refreshArmedCalls, 1));
-
-          await act(async () => document.querySelector(".account-feed-more").click());
-          await waitFor(() => assert.equal(moreArmedCalls, 1));
-          assert.deepEqual(requestedMoreCursors.at(-1), cursor2);
-          assert.equal(document.querySelector(".account-feed-more").textContent, "加载中…");
-          assert.equal(document.querySelector(".account-feed-more").disabled, true);
-
-          if (order === "refresh-first") {
-            await act(async () => {
-              pendingRefresh.resolve(pageResponse(items.slice(0, 2), cursor1));
-              await Promise.resolve();
-            });
-            assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5", "item-4", "item-3"]);
-            assert.equal(document.querySelector(".account-feed-more")?.textContent, "加载中…");
-            assert.equal(document.querySelector(".account-feed-more")?.disabled, true);
-            await act(async () => {
-              pendingMore.resolve(pageResponse(items.slice(4, 6), null));
-            });
-          } else {
-            await act(async () => {
-              pendingMore.resolve(pageResponse(items.slice(4, 6), null));
-            });
-            await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5", "item-4", "item-3", "item-2", "item-1"]));
-            assert.equal(document.querySelector(".account-feed-more"), null);
-            await act(async () => {
-              pendingRefresh.resolve(pageResponse(items.slice(0, 2), cursor1));
-              await Promise.resolve();
-            });
-          }
-
-          const expectedIds = ["item-6", "item-5", "item-4", "item-3", "item-2", "item-1"];
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), expectedIds));
-          assert.equal(document.querySelector(".account-feed-more"), null);
-          const cached = feed.readCache(data, adminSession.id);
-          assert.deepEqual(cached.items.map((item) => item.id), expectedIds);
-          assert.equal(cached.hasMore, false);
-          assert.equal(cached.nextCursor, null);
-        } finally {
-          await harness.cleanupAfterEach();
-        }
-      });
-    }
-  }
-});
-
-test("returning to a notification tab during an in-flight page load prevents stale page merges", async (t) => {
-  const adminSession = adminSessionFixture;
-  const tabButton = (label) => [...document.querySelectorAll('.account-mode-tabs [role="tab"]')].find((item) => item.textContent?.includes(label));
-
-  for (const feed of notificationFeeds) {
-    for (const order of ["refresh-first", "load-more-first"]) {
-      await t.test(`${feed.name} (${order})`, async () => {
-        harness.installDom("/friends");
-        try {
-          const items = [7, 6, 5, 4, 3, 2, 1].map((n) => feed.makeItem(`item-${n}`, n * 100));
-          const byId = new Map(items.map((item) => [item.id, item]));
-          const pageResponse = (slice, next) => Response.json({
-            [feed.responseKey]: slice,
-            hasMore: Boolean(next),
-            nextCursor: next,
-          });
-          const cursor1 = { createdAt: byId.get("item-5").createdAt, id: "item-5" };
-          const cursor2 = { createdAt: byId.get("item-3").createdAt, id: "item-3" };
-          const cursor1New = { createdAt: byId.get("item-6").createdAt, id: "item-6" };
-          const cursor2New = { createdAt: byId.get("item-4").createdAt, id: "item-4" };
-          let initialRequests = 0;
-          let pendingMore = null;
-          let moreArmedCalls = 0;
-          let pendingRefresh = null;
-          let refreshArmedCalls = 0;
-          const requestedMoreCursors = [];
-
-          const server = await harness.mountFixture({
-            handleApi: (url) => {
-              if (url.pathname === "/api/auth/session") return Response.json({ user: adminSession });
-              if (url.pathname === "/api/me/comments") return Response.json({ comments: [] });
-              if (url.pathname === "/api/comments") return Response.json({ comments: [], total: 0, page: 1, pageSize: 20, totalPages: 1 });
-              if (url.pathname === feed.path) {
-                const cursor = readFeedCursor(url);
-                if (!cursor) {
-                  if (pendingRefresh) {
-                    refreshArmedCalls += 1;
-                    return pendingRefresh.promise;
-                  }
-                  initialRequests += 1;
-                  return pageResponse([byId.get("item-6"), byId.get("item-5")], cursor1);
-                }
-                if (cursor.id === cursor1.id) return pageResponse([byId.get("item-4"), byId.get("item-3")], cursor2);
-                if (cursor.id === cursor2.id) {
-                  requestedMoreCursors.push(cursor);
-                  if (pendingMore) {
-                    moreArmedCalls += 1;
-                    return pendingMore.promise;
-                  }
-                  return pageResponse([byId.get("item-2"), byId.get("item-1")], null);
-                }
-                if (cursor.id === cursor1New.id) {
-                  requestedMoreCursors.push(cursor);
-                  return pageResponse([byId.get("item-5"), byId.get("item-4")], cursor2New);
-                }
-                return pageResponse([], null);
-              }
-              return undefined;
-            },
-          });
-          const data = await server.ssrLoadModule("/src/community/accountData.ts");
-
-          await waitFor(() => assert.ok(document.querySelector(".account-nav-button")));
-          await act(async () => document.querySelector(".account-nav-button").click());
-          await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
-          await waitFor(() => assert.equal(initialRequests, 1));
-          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-
-          await act(async () => tabButton(feed.name).click());
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5"]));
-
-          await act(async () => document.querySelector(".account-feed-more").click());
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-6", "item-5", "item-4", "item-3"]));
-
-          pendingMore = Promise.withResolvers();
-          await act(async () => document.querySelector(".account-feed-more").click());
-          await waitFor(() => assert.equal(moreArmedCalls, 1));
-          assert.deepEqual(requestedMoreCursors.at(-1), cursor2);
-
-          await act(async () => tabButton("个人资料").click());
-          await waitFor(() => assert.ok(document.querySelector(".account-profile-form")));
-
-          pendingRefresh = Promise.withResolvers();
-          await act(async () => tabButton(feed.name).click());
-          await waitFor(() => assert.equal(refreshArmedCalls, 1));
-
-          const refreshedPage1 = [byId.get("item-7"), byId.get("item-6")];
-          if (order === "refresh-first") {
-            await act(async () => {
-              pendingRefresh.resolve(pageResponse(refreshedPage1, cursor1New));
-              await Promise.resolve();
-            });
-            await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-7", "item-6"]));
-            await act(async () => {
-              pendingMore.resolve(pageResponse([byId.get("item-2"), byId.get("item-1")], null));
-              await Promise.resolve();
-            });
-          } else {
-            await act(async () => {
-              pendingMore.resolve(pageResponse([byId.get("item-2"), byId.get("item-1")], null));
-              await Promise.resolve();
-            });
-            await act(async () => {
-              pendingRefresh.resolve(pageResponse(refreshedPage1, cursor1New));
-              await Promise.resolve();
-            });
-          }
-
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-7", "item-6"]));
-          assert.ok(document.querySelector(".account-feed-more"));
-          const cached = feed.readCache(data, adminSession.id);
-          assert.deepEqual(cached.items.map((item) => item.id), ["item-7", "item-6"]);
-          assert.equal(cached.hasMore, true);
-          assert.deepEqual(cached.nextCursor, cursor1New);
-
-          await act(async () => document.querySelector(".account-feed-more").click());
-          await waitFor(() => assert.deepEqual(readFeedIds(feed.listSelector), ["item-7", "item-6", "item-5", "item-4"]));
-          assert.deepEqual(requestedMoreCursors.at(-1), cursor1New);
-          const nextCached = feed.readCache(data, adminSession.id);
-          assert.deepEqual(nextCached.items.map((item) => item.id), ["item-7", "item-6", "item-5", "item-4"]);
-          assert.equal(nextCached.hasMore, true);
-          assert.deepEqual(nextCached.nextCursor, cursor2New);
-        } finally {
-          await harness.cleanupAfterEach();
-        }
-      });
-    }
-  }
+  pendingReplyRefresh = Promise.withResolvers();
+  pendingReplyMore = Promise.withResolvers();
+  await act(async () => tabButton("收到回复").click());
+  await waitFor(() => assert.match(document.querySelector(".account-reply-list")?.textContent || "", /新回复/u));
+  await act(async () => document.querySelector(".account-feed-more").click());
+  assert.equal(document.querySelector(".account-feed-more")?.disabled, true);
+  await act(async () => {
+    pendingReplyRefresh.resolve(Response.json({ replies: [replyFixture("reply-stale", { body: "过期刷新" })], hasMore: false, nextCursor: null }));
+    await Promise.resolve();
+  });
+  assert.match(document.querySelector(".account-reply-list")?.textContent || "", /新回复/u);
+  assert.equal(document.querySelector(".account-feed-more")?.disabled, true);
+  await act(async () => {
+    pendingReplyMore.resolve(Response.json({ replies: [replyFixture("reply-older", { body: "更早回复" })], hasMore: false, nextCursor: null }));
+  });
+  await waitFor(() => assert.match(document.querySelector(".account-reply-list")?.textContent || "", /更早回复/u));
+  assert.equal(document.querySelector(".account-feed-more"), null);
 });

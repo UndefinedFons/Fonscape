@@ -271,19 +271,7 @@ test("music library routes normalize albums, keep full returned playlists, and b
   assert.equal(shortTencentId.status, 200);
 });
 
-test("NetEase playlists load provider track IDs beyond the first 1,000-item response in order", async () => {
-  PaginatedNeteaseMeting.detailRequests = [];
-  const library = await resolveMetingLibrary({ source: "netease", type: "playlist", id: "34720900" }, PaginatedNeteaseMeting);
-  assert.deepEqual(library.result.tracks.map(({ id, title }) => [id, title]), [
-    ["701", "曲目 701"],
-    ["702", "曲目 702"],
-    ["703", "曲目 703"],
-  ]);
-  assert.equal(library.result.truncated, false);
-  assert.deepEqual(PaginatedNeteaseMeting.detailRequests, [["702", "703"]]);
-});
-
-test("NetEase playlist IDs remain authoritative when trackCount metadata is higher than the enumerated list", async () => {
+test("NetEase playlist IDs remain authoritative beyond 1,000 tracks even when detail responses arrive out of order", async () => {
   class LargePaginatedNeteaseMeting extends PaginatedNeteaseMeting {
     static detailRequests = [];
 
@@ -302,7 +290,8 @@ test("NetEase playlist IDs remain authoritative when trackCount metadata is high
     async _exec(request) {
       const ids = JSON.parse(request.body.c).map(({ id }) => String(id));
       LargePaginatedNeteaseMeting.detailRequests.push(ids);
-      return JSON.stringify({ code: 200, songs: ids.map((id) => ({ id: Number(id), name: `曲目 ${Number(id) - 800000000}`, artist: "歌手" })) });
+      const songs = [...ids].reverse().map((id) => ({ id: Number(id), name: `曲目 ${Number(id) - 800000000}`, artist: "歌手" }));
+      return JSON.stringify({ code: 200, songs });
     }
   }
 
@@ -403,7 +392,8 @@ test("music provider response byte bounds reject oversized bodies and cancel the
   assert.equal(cancelled, true);
 });
 
-test("slow cover lookups expire within the artwork budget while valid tracks still return", { timeout: 4000 }, async () => {
+test("slow cover lookups expire within the artwork budget while valid tracks still return", { timeout: 4000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   class SlowCoverMeting extends FakeMeting {
     async playlist() {
       return JSON.stringify([
@@ -417,9 +407,12 @@ test("slow cover lookups expire within the artwork budget while valid tracks sti
     }
   }
 
-  const startedAt = Date.now();
-  const library = await resolveMetingLibrary({ source: "netease", type: "playlist", id: "987654321" }, SlowCoverMeting);
-  assert.ok(Date.now() - startedAt < 2500);
+  const pending = resolveMetingLibrary({ source: "netease", type: "playlist", id: "987654321" }, SlowCoverMeting);
+  for (let step = 0; step < 5; step += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(500);
+  }
+  const library = await pending;
   assert.deepEqual(library.result.tracks.map(({ title, cover }) => [title, cover]), [
     ["曲目甲", ""],
     ["曲目乙", ""],

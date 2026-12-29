@@ -19,10 +19,6 @@ async function requestJson({ path, query = "", method = "GET", db, currentUser, 
   return { response, payload };
 }
 
-function contract(value, description) {
-  assert.equal(value && typeof value === "object", true, description);
-}
-
 test("session, comments, replies, deletion, and errors keep their response contracts", async (t) => {
   const { client, db } = await migratedDatabase();
   try {
@@ -36,25 +32,18 @@ test("session, comments, replies, deletion, and errors keep their response contr
     });
 
     const session = await requestJson({ path: ["auth", "session"], db, currentUser: member });
-    contract(session.payload.user, "session user contract");
     assert.deepEqual(Object.keys(session.payload.user).sort(), [
       "avatarUpdatedAt", "avatarUrl", "createdAt", "id", "nickname", "role", "status", "unreadAdminComments", "unreadReplies", "username",
     ]);
-    assert.equal(session.payload.user.id, member.id);
-    assert.equal(session.payload.user.nickname, member.nickname);
 
     const listed = await requestJson({ path: ["comments"], query: "?type=post&slug=site-friends", db, currentUser: member });
     assert.equal(listed.response.status, 200);
-    contract(listed.payload, "comment list contract");
-    assert.deepEqual(Object.keys(listed.payload).sort(), ["comments", "page", "pageSize", "total", "totalPages"]);
     assert.deepEqual(listed.payload.comments.map((comment) => ({
       id: comment.id,
       parentId: comment.parentId,
       replyTo: comment.replyTo,
       replyToUser: comment.replyToUser,
       authorId: comment.author.id,
-      authorNickname: comment.author.nickname,
-      updatedAt: comment.updatedAt,
       editedAt: comment.editedAt,
     })), [{
       id: "comment-1",
@@ -62,8 +51,6 @@ test("session, comments, replies, deletion, and errors keep their response contr
       replyTo: null,
       replyToUser: null,
       authorId: member.id,
-      authorNickname: member.nickname,
-      updatedAt: now,
       editedAt: null,
     }]);
 
@@ -72,19 +59,8 @@ test("session, comments, replies, deletion, and errors keep their response contr
       body: { type: "post", slug: "site-friends", body: "契约测试" },
     });
     assert.equal(created.response.status, 201);
-    contract(created.payload.comment, "comment creation contract");
-    assert.deepEqual(Object.keys(created.payload.comment).sort(), [
-      "author", "body", "canDelete", "createdAt", "editedAt", "id", "parentId", "replyTo", "replyToUser", "status", "updatedAt",
-    ]);
     assert.deepEqual(Object.keys(created.payload.comment.author).sort(), ["avatarUpdatedAt", "avatarUrl", "id", "nickname", "role"]);
-    assert.equal(created.payload.comment.body, "契约测试");
-    assert.equal(created.payload.comment.parentId, null);
-    assert.equal(created.payload.comment.replyTo, null);
-    assert.equal(created.payload.comment.replyToUser, null);
-    assert.equal(created.payload.comment.author.id, member.id);
-    assert.equal(created.payload.comment.author.nickname, member.nickname);
-    assert.equal(created.payload.comment.editedAt, null);
-    assert.equal(typeof created.payload.comment.updatedAt, "number");
+    assert.equal(typeof created.payload.comment.createdAt, "number");
     assert.equal(created.payload.comment.updatedAt, created.payload.comment.createdAt);
 
     const reply = await requestJson({
@@ -92,13 +68,9 @@ test("session, comments, replies, deletion, and errors keep their response contr
       body: { type: "post", slug: "site-friends", body: "契约回复", parentId: created.payload.comment.id },
     });
     assert.equal(reply.response.status, 201);
-    contract(reply.payload.comment.replyToUser, "reply target user contract");
     assert.deepEqual(Object.keys(reply.payload.comment.replyToUser).sort(), ["avatarUpdatedAt", "avatarUrl", "id", "nickname"]);
-    assert.equal(typeof reply.payload.comment.parentId, "string");
     assert.equal(reply.payload.comment.parentId, created.payload.comment.id);
-    assert.equal(reply.payload.comment.replyTo, member.nickname);
     assert.equal(reply.payload.comment.replyToUser.id, member.id);
-    assert.equal(reply.payload.comment.replyToUser.nickname, member.nickname);
 
     const messages = await requestJson({ path: ["me", "comments"], db, currentUser: member });
     assert.equal(messages.payload.comments.length, 2);

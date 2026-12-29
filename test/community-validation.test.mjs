@@ -56,23 +56,14 @@ test("avatar limits keep raw input separate from the stored WebP", () => {
   assert.equal(AVATAR_OUTPUT_SIZE, 512);
 });
 
-test("avatar selection rejects files larger than 10 MB before decoding", async () => {
-  const oversized = new Blob([
-    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
-    new Uint8Array(AVATAR_INPUT_MAX_BYTES),
-  ], { type: "image/webp" });
+test("avatar selection accepts supported signatures and rejects oversized files before decoding", async () => {
+  const header = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assert.equal(await validateAvatarFile(new Blob([header], { type: "image/webp" })), "image/webp");
 
+  const oversized = new Blob([header, new Uint8Array(AVATAR_INPUT_MAX_BYTES)], { type: "image/webp" });
   await assert.rejects(validateAvatarFile(oversized), (error) => {
     assert.equal(error.status, 413);
     assert.equal(error.code, "avatar_input_too_large");
     return true;
   });
-});
-
-test("avatar selection still accepts supported image signatures within the input limit", async () => {
-  const webp = new Blob([
-    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
-  ], { type: "image/webp" });
-
-  assert.equal(await validateAvatarFile(webp), "image/webp");
 });

@@ -51,6 +51,7 @@ test("URL and date infer all collection categories while note titles remain opti
   assert.equal(qq.section, "playlists");
   assert.throws(() => parseMusicReview("summary-only.md", "---\nurl: https://music.163.com/album?id=123\ndate: 2026-10-03\nexcerpt: 只有摘要\n---\n"), /summary-only\.md.*excerpt.*正文/u);
   assert.throws(() => parseMusicReview("external.md", "---\nurl: https://example.test/music\ndate: 2026-10-03\ntitle: 手记标题\n---\n"), /填写 section.*sourceTitle/u);
+  assert.throws(() => parseMusicReview("missing-date.md", "---\nurl: https://music.163.com/song?id=123\n---\n"), /date/u);
   const manual = parseMusicReview("external.md", "---\nsourceTitle: 音乐名称\nsection: albums\ndate: 2026-10-03\n---\n正文。");
   assert.equal(manual.sourceTitle, "音乐名称");
   assert.equal(manual.title, "");

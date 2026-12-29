@@ -33,35 +33,25 @@ test("Vercel adapter translates catch-all API paths to Pages Function params", (
   assert.deepEqual(vercelApiPath(new Request("https://example.test/api/fonscape?__fonscape_path=admin%2Fsetup")), ["admin", "setup"]);
 });
 
-test("Vercel adapter removes only its internal route parameter before shared handlers", () => {
-  const request = new Request("https://example.test/api/fonscape?__fonscape_path=music%2Fresolve&source=netease&id=27557102");
+test("Vercel route cleanup removes only its internal parameter while preserving query, method, and body", async () => {
+  const request = new Request("https://example.test/api/fonscape?__fonscape_path=music%2Fresolve&source=netease&id=27557102&path=visitor", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "member", password: "secret1" }),
+  });
+  const context = createVercelApiContext(request.clone(), { VERCEL: "1" });
+  assert.deepEqual(context.params.path, ["music", "resolve"]);
+  assert.equal(new URL(context.request.url).searchParams.get("path"), "visitor");
+
   const adapted = requestWithoutVercelRouteParameter(request);
   const url = new URL(adapted.url);
   assert.equal(url.searchParams.has("__fonscape_path"), false);
   assert.deepEqual([...url.searchParams.entries()], [
     ["source", "netease"],
     ["id", "27557102"],
+    ["path", "visitor"],
   ]);
-
-  const context = createVercelApiContext(
-    new Request("https://example.test/api/fonscape?__fonscape_path=music%2Fresolve&source=netease&id=27557102&path=visitor"),
-    { VERCEL: "1" },
-  );
-  assert.deepEqual(context.params.path, ["music", "resolve"]);
-  const contextUrl = new URL(context.request.url);
-  assert.equal(contextUrl.searchParams.has("__fonscape_path"), false);
-  assert.equal(contextUrl.searchParams.get("path"), "visitor", "visitor query parameters must remain visible to strict shared validation");
-});
-
-test("Vercel route cleanup preserves request method and body", async () => {
-  const request = new Request("https://example.test/api/fonscape?__fonscape_path=auth%2Flogin", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: "member", password: "secret1" }),
-  });
-  const adapted = requestWithoutVercelRouteParameter(request);
   assert.equal(adapted.method, "POST");
-  assert.equal(new URL(adapted.url).searchParams.has("__fonscape_path"), false);
   assert.equal(adapted.headers.get("Content-Type"), "application/json");
   assert.deepEqual(await adapted.json(), { username: "member", password: "secret1" });
 });
@@ -98,7 +88,7 @@ test("Vercel adapter registers deferred maintenance through Vercel waitUntil", a
   }
 });
 
-test("Vercel redirects retired admin paths before the API-safe SPA fallback", async () => {
+test("Vercel and Cloudflare Pages redirect retired admin paths while keeping setup available", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.equal(config.framework, "vite");
   assert.equal(config.outputDirectory, "dist");
@@ -114,9 +104,7 @@ test("Vercel redirects retired admin paths before the API-safe SPA fallback", as
   assert.match(config.rewrites.at(-1).source, /api/u);
   assert.doesNotMatch(config.rewrites.at(-1).source, /admin/u);
   assert.equal(config.rewrites.at(-1).destination, "/index.html");
-});
 
-test("Cloudflare Pages leaves the setup pathname available to the SPA", async () => {
   const source = await readFile(new URL("../public/_redirects", import.meta.url), "utf8");
   assert.deepEqual(source.trim().split(/\r?\n/u), [
     "/admin / 302",

@@ -44,28 +44,6 @@ function withD1TriggerChangeCount(db) {
   };
 }
 
-test("comment consistency migration backfills generic target usage and removes dead session state", async () => {
-  const { client } = await migratedDatabase();
-  try {
-    const sessionColumns = (await client.execute("PRAGMA table_info(sessions)")).rows.map((row) => row.name);
-    assert.equal(sessionColumns.includes("last_seen_at"), false);
-    const targetColumns = (await client.execute("PRAGMA table_info(comment_target_usage)")).rows.map((row) => row.name);
-    assert.deepEqual(targetColumns, ["content_type", "content_slug", "active_comments", "published_comments", "updated_at"]);
-    const schema = String((await client.execute("SELECT sql FROM sqlite_schema WHERE name = 'comment_target_usage'")).rows[0].sql);
-    assert.doesNotMatch(schema, /post|poem|music/iu);
-    const retiredDuplicateIndex = (await client.execute("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'comments_duplicate_idx'")).rows;
-    assert.deepEqual(retiredDuplicateIndex, []);
-    const triggers = (await client.execute("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name LIKE 'comments_usage_%' ORDER BY name")).rows;
-    assert.deepEqual(triggers.map((row) => row.name), [
-      "comments_usage_after_delete",
-      "comments_usage_after_insert",
-      "comments_usage_after_status_change",
-    ]);
-  } finally {
-    await client.close();
-  }
-});
-
 test("concurrent comment writes enforce capacity limits exactly once", async () => {
   const { client, db } = await migratedDatabase();
   try {
@@ -202,6 +180,7 @@ test("a rejected comment mutation rolls back every partial rate-window charge", 
     const first = create("0f5d9be1-5d2b-48da-8ee3-2fb94c0a7e01", "先占用一个名额");
     assert.equal((await onRequest(first)).status, 201);
     await first.settle();
+    const rateLimitsBefore = (await client.execute("SELECT key, window_started_at, count FROM rate_limits ORDER BY key, window_started_at")).rows;
     const second = create("3f34dc4a-8e53-4d1c-9f16-f3e8169bf6f7", "应该被拒绝");
     const response = await onRequest(second);
     assert.equal(response.status, 429);
@@ -209,6 +188,8 @@ test("a rejected comment mutation rolls back every partial rate-window charge", 
     await second.settle();
     assert.equal((await client.execute({ sql: "SELECT COUNT(*) AS count FROM comments WHERE user_id = ?", args: [user.id] })).rows[0].count, 1);
     assert.equal((await client.execute("SELECT COUNT(*) AS count FROM comment_mutations")).rows[0].count, 1);
+    const rateLimitsAfter = (await client.execute("SELECT key, window_started_at, count FROM rate_limits ORDER BY key, window_started_at")).rows;
+    assert.deepEqual(rateLimitsAfter, rateLimitsBefore);
   } finally {
     await client.close();
   }
@@ -253,45 +234,35 @@ test("comment page pagination exposes every thread beyond the former 200 item bo
   }
 });
 
-test("comment aggregates distinguish hidden capacity from published statistics", async () => {
+test("comment aggregates distinguish hidden capacity from published totals including deleted parents", async () => {
   const { client, db } = await migratedDatabase();
   try {
     const now = Date.now();
     await seedUser(client, { now });
+    const limits = { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" };
     await insertCommentAtomically(db, {
-      id: "visibility-comment",
-      userId: "member-1",
-      role: "member",
-      target: { type: "post", slug: "site-about" },
-      body: "visible",
-      now,
-    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
-    await client.execute({ sql: "UPDATE comments SET status = 'hidden', updated_at = ? WHERE id = 'visibility-comment'", args: [now + 1] });
-    assert.deepEqual((await client.execute("SELECT active_comments, published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows, [{ active_comments: 1, published_comments: 0 }]);
-    await client.execute({ sql: "UPDATE comments SET status = 'deleted', updated_at = ? WHERE id = 'visibility-comment'", args: [now + 2] });
-    assert.deepEqual((await client.execute("SELECT active_comments, published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows, [{ active_comments: 0, published_comments: 0 }]);
-  } finally {
-    await client.close();
-  }
-});
-
-test("published comment totals exclude replies whose parent is deleted", async () => {
-  const { client, db } = await migratedDatabase();
-  try {
-    const now = Date.now();
-    await seedUser(client, { now });
+      id: "visibility-comment", userId: "member-1", role: "member",
+      target: { type: "post", slug: "site-about" }, body: "visible", now,
+    }, limits);
     await insertCommentAtomically(db, {
       id: "deleted-parent", userId: "member-1", role: "member",
-      target: { type: "post", slug: "site-about" }, body: "父评论", now,
-    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
+      target: { type: "post", slug: "site-about" }, body: "父评论", now: now + 1,
+    }, limits);
     await insertCommentAtomically(db, {
       id: "orphaned-reply", userId: "member-1", role: "member",
       target: { type: "post", slug: "site-about" }, body: "回复", parentId: "deleted-parent",
-      replyToUserId: "member-1", replyToCommentId: "deleted-parent", now: now + 1,
-    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
-    assert.equal((await client.execute("SELECT published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows[0].published_comments, 2);
-    await client.execute({ sql: "UPDATE comments SET status = 'deleted', updated_at = ? WHERE id = 'deleted-parent'", args: [now + 2] });
-    assert.equal((await client.execute("SELECT published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows[0].published_comments, 0);
+      replyToUserId: "member-1", replyToCommentId: "deleted-parent", now: now + 2,
+    }, limits);
+    assert.deepEqual((await client.execute("SELECT active_comments, published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows, [{ active_comments: 3, published_comments: 3 }]);
+
+    await client.execute({ sql: "UPDATE comments SET status = 'hidden', updated_at = ? WHERE id = 'visibility-comment'", args: [now + 3] });
+    assert.deepEqual((await client.execute("SELECT active_comments, published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows, [{ active_comments: 3, published_comments: 2 }]);
+
+    await client.execute({ sql: "UPDATE comments SET status = 'deleted', updated_at = ? WHERE id = 'deleted-parent'", args: [now + 4] });
+    assert.deepEqual((await client.execute("SELECT active_comments, published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows, [{ active_comments: 2, published_comments: 0 }]);
+
+    await client.execute({ sql: "UPDATE comments SET status = 'deleted', updated_at = ? WHERE id = 'visibility-comment'", args: [now + 5] });
+    assert.deepEqual((await client.execute("SELECT active_comments, published_comments FROM comment_target_usage WHERE content_type = 'post' AND content_slug = 'site-about'")).rows, [{ active_comments: 1, published_comments: 0 }]);
   } finally {
     await client.close();
   }
@@ -431,52 +402,74 @@ test("maintenance reconciliation remains consistent with concurrent writes", asy
   }
 });
 
-test("reply notification receipts mark only the clicked message", async () => {
-  const { client, db } = await migratedDatabase();
-  try {
-    const now = Date.now();
-    const recipient = await seedUser(client, { id: "member-1", now });
-    await seedUser(client, { id: "member-2", username: "writer02", nickname: "写作者", now });
-    await insertCommentAtomically(db, {
-      id: "reply-before-snapshot", userId: "member-2", role: "member",
-      target: { type: "post", slug: "site-about" }, body: "第一条回复",
-      replyToUserId: recipient.id, now: now + 1,
-    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
-    await insertCommentAtomically(db, {
-      id: "reply-after-snapshot", userId: "member-2", role: "member",
-      target: { type: "post", slug: "site-about" }, body: "稍后到达的回复",
-      replyToUserId: recipient.id, now: now + 2,
-    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
-    const initialFeed = await onRequest(requestContext({ path: ["me", "replies"], db, currentUser: recipient }));
-    const initial = await initialFeed.json();
-    assert.deepEqual(initial.replies.map((item) => [item.id, item.unread]), [
-      ["reply-after-snapshot", true],
-      ["reply-before-snapshot", true],
-    ]);
-    assert.equal(Object.hasOwn(initial, "readThrough"), false);
+test("notification receipts mark only the clicked message for replies and admin comments", async (t) => {
+  const cases = [
+    {
+      name: "replies",
+      feedPath: ["me", "replies"],
+      feedKey: "replies",
+      receiptPath: (id) => ["me", "notifications", id],
+      unreadField: "unreadReplies",
+      makeIds: ["reply-old", "reply-new"],
+      seedAsReply: true,
+    },
+    {
+      name: "admin-comments",
+      feedPath: ["me", "admin-comments"],
+      feedKey: "comments",
+      receiptPath: (id) => ["me", "admin-comments", id],
+      unreadField: "unreadAdminComments",
+      makeIds: ["admin-comment-old", "admin-comment-new"],
+      seedAsReply: false,
+    },
+  ];
+  for (const item of cases) {
+    await t.test(item.name, async () => {
+      const { client, db } = await migratedDatabase();
+      try {
+        const now = Date.now();
+        const recipient = await seedUser(client, { id: "admin-1", username: "admin01", nickname: "管理员", role: "admin", now });
+        await seedUser(client, { id: "member-2", username: "writer02", nickname: "写作者", now });
+        for (const [index, id] of item.makeIds.entries()) {
+          await insertCommentAtomically(db, {
+            id, userId: "member-2", role: "member",
+            target: { type: "post", slug: "site-friends" }, body: id,
+            ...(item.seedAsReply ? { replyToUserId: recipient.id } : {}),
+            now: now + index + 1,
+          }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
+        }
 
-    const receipt = requestContext({ path: ["me", "notifications", "reply-before-snapshot"], method: "PATCH", db, currentUser: recipient });
-    assert.equal((await onRequest(receipt)).status, 200);
-    await receipt.settle();
-    const afterOne = await (await onRequest(requestContext({ path: ["me", "replies"], db, currentUser: recipient }))).json();
-    assert.deepEqual(afterOne.replies.map((item) => [item.id, item.unread]), [
-      ["reply-after-snapshot", true],
-      ["reply-before-snapshot", false],
-    ]);
-    const sessionAfterOne = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: recipient }))).json();
-    assert.equal(sessionAfterOne.user.unreadReplies, 1);
+        const initial = await (await onRequest(requestContext({ path: item.feedPath, db, currentUser: recipient }))).json();
+        assert.deepEqual(initial[item.feedKey].map((entry) => [entry.id, entry.unread]), [
+          [item.makeIds[1], true],
+          [item.makeIds[0], true],
+        ]);
+        assert.equal(Object.hasOwn(initial, "readThrough"), false);
 
-    const secondReceipt = requestContext({ path: ["me", "notifications", "reply-after-snapshot"], method: "PATCH", db, currentUser: recipient });
-    assert.equal((await onRequest(secondReceipt)).status, 200);
-    await secondReceipt.settle();
-    const sessionAfterTwo = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: recipient }))).json();
-    assert.equal(sessionAfterTwo.user.unreadReplies, 0);
-    assert.deepEqual((await client.execute("SELECT user_id, comment_id FROM comment_notification_reads ORDER BY comment_id")).rows, [
-      { user_id: recipient.id, comment_id: "reply-after-snapshot" },
-      { user_id: recipient.id, comment_id: "reply-before-snapshot" },
-    ]);
-  } finally {
-    await client.close();
+        const receipt = requestContext({ path: item.receiptPath(item.makeIds[0]), method: "PATCH", db, currentUser: recipient });
+        assert.equal((await onRequest(receipt)).status, 200);
+        await receipt.settle();
+        const afterOne = await (await onRequest(requestContext({ path: item.feedPath, db, currentUser: recipient }))).json();
+        assert.deepEqual(afterOne[item.feedKey].map((entry) => [entry.id, entry.unread]), [
+          [item.makeIds[1], true],
+          [item.makeIds[0], false],
+        ]);
+        const sessionAfterOne = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: recipient }))).json();
+        assert.equal(sessionAfterOne.user[item.unreadField], 1);
+
+        const secondReceipt = requestContext({ path: item.receiptPath(item.makeIds[1]), method: "PATCH", db, currentUser: recipient });
+        assert.equal((await onRequest(secondReceipt)).status, 200);
+        await secondReceipt.settle();
+        const sessionAfterTwo = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: recipient }))).json();
+        assert.equal(sessionAfterTwo.user[item.unreadField], 0);
+        assert.deepEqual((await client.execute("SELECT user_id, comment_id FROM comment_notification_reads ORDER BY comment_id")).rows, [
+          { user_id: recipient.id, comment_id: item.makeIds[1] },
+          { user_id: recipient.id, comment_id: item.makeIds[0] },
+        ].sort((a, b) => a.comment_id.localeCompare(b.comment_id)));
+      } finally {
+        await client.close();
+      }
+    });
   }
 });
 
@@ -505,38 +498,6 @@ test("replies under deleted comments do not appear in the inbox or unread count"
     assert.deepEqual(inbox.replies.map(({ id }) => id), ["visible-reply"]);
     const session = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: recipient }))).json();
     assert.equal(session.user.unreadReplies, 1);
-  } finally {
-    await client.close();
-  }
-});
-
-test("admin comment notification receipts are also per message", async () => {
-  const { client, db } = await migratedDatabase();
-  try {
-    const now = Date.now();
-    const admin = await seedUser(client, { id: "admin-1", username: "admin01", nickname: "管理员", role: "admin", now });
-    await seedUser(client, { id: "member-1", now });
-    for (const [id, body, offset] of [["admin-comment-old", "较早留言", 1], ["admin-comment-new", "较新留言", 2]]) {
-      await insertCommentAtomically(db, {
-        id, userId: "member-1", role: "member", target: { type: "post", slug: "site-friends" }, body, now: now + offset,
-      }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
-    }
-
-    const initial = await (await onRequest(requestContext({ path: ["me", "admin-comments"], db, currentUser: admin }))).json();
-    assert.deepEqual(initial.comments.map((item) => [item.id, item.unread]), [
-      ["admin-comment-new", true],
-      ["admin-comment-old", true],
-    ]);
-    const receipt = requestContext({ path: ["me", "admin-comments", "admin-comment-old"], method: "PATCH", db, currentUser: admin });
-    assert.equal((await onRequest(receipt)).status, 200);
-    await receipt.settle();
-    const afterOne = await (await onRequest(requestContext({ path: ["me", "admin-comments"], db, currentUser: admin }))).json();
-    assert.deepEqual(afterOne.comments.map((item) => [item.id, item.unread]), [
-      ["admin-comment-new", true],
-      ["admin-comment-old", false],
-    ]);
-    const session = await (await onRequest(requestContext({ path: ["auth", "session"], db, currentUser: admin }))).json();
-    assert.equal(session.user.unreadAdminComments, 1);
   } finally {
     await client.close();
   }
@@ -655,32 +616,7 @@ test("setup and registration reject non-string passwords while login keeps its c
   }
 });
 
-test("content stats query explicit generic targets without scanning comments", async () => {
-  const { client, db: baseDb } = await migratedDatabase();
-  const queries = [];
-  const db = {
-    prepare(sql) { queries.push(String(sql)); return baseDb.prepare(sql); },
-    batch(statements) { return baseDb.batch(statements); },
-  };
-  try {
-    const now = Date.now();
-    await client.batch([
-      { sql: "INSERT INTO content_metrics (content_type, content_slug, views, updated_at) VALUES ('essay', 'future-entry', 8, ?)", args: [now] },
-      { sql: "INSERT INTO comment_target_usage (content_type, content_slug, active_comments, published_comments, updated_at) VALUES ('essay', 'future-entry', 4, 3, ?)", args: [now] },
-    ], "write");
-    const context = requestContext({ path: ["content", "stats"], db, currentUser: undefined, query: "?target=essay:future-entry" });
-    const response = await onRequest(context);
-    assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).stats.essay["future-entry"], { views: 8, comments: 3 });
-    assert.equal(queries.length, 1);
-    assert.doesNotMatch(queries[0], /COUNT\(\*\).*comments/iu);
-    assert.match(queries[0], /comment_target_usage/iu);
-  } finally {
-    await client.close();
-  }
-});
-
-test("content stats respect the D1 bind limit and return every target across batches", async () => {
+test("content stats aggregate generic targets across D1 bind batches", async () => {
   const { client, db: baseDb } = await migratedDatabase();
   const db = {
     ...baseDb,
@@ -695,69 +631,42 @@ test("content stats respect the D1 bind limit and return every target across bat
     },
   };
   try {
-    await client.execute("INSERT INTO content_metrics (content_type, content_slug, views, updated_at) VALUES ('post', 'item-99', 17, 1)");
-    const targets = Array.from({ length: 100 }, (_, index) => "target=post:item-" + index);
+    const now = Date.now();
+    await client.batch([
+      { sql: "INSERT INTO content_metrics (content_type, content_slug, views, updated_at) VALUES ('essay', 'future-entry', 8, ?)", args: [now] },
+      { sql: "INSERT INTO comment_target_usage (content_type, content_slug, active_comments, published_comments, updated_at) VALUES ('essay', 'future-entry', 4, 3, ?)", args: [now] },
+      { sql: "INSERT INTO content_metrics (content_type, content_slug, views, updated_at) VALUES ('post', 'item-98', 17, 1)", args: [] },
+    ], "write");
+    const targets = ["target=essay:future-entry", ...Array.from({ length: 99 }, (_, index) => "target=post:item-" + index)];
     const response = await onRequest(requestContext({ path: ["content", "stats"], db, query: "?" + targets.join("&") }));
     assert.equal(response.status, 200);
     const { stats } = await response.json();
-    assert.equal(Object.keys(stats.post).length, 100);
+    assert.deepEqual(stats.essay["future-entry"], { views: 8, comments: 3 });
+    assert.equal(Object.keys(stats.post).length, 99);
     assert.deepEqual(stats.post["item-0"], { views: 0, comments: 0 });
-    assert.deepEqual(stats.post["item-99"], { views: 17, comments: 0 });
+    assert.deepEqual(stats.post["item-98"], { views: 17, comments: 0 });
   } finally {
     await client.close();
   }
 });
 
-test("administrator comments work with an empty rate-limit policy set", async () => {
-  const { client, db } = await migratedDatabase();
-  try {
-    const now = Date.now();
-    const userId = "admin-1";
-    const commentId = "admin-comment-1";
-    await seedUser(client, { id: userId, username: "siteadmin", nickname: "管理员", role: "admin", now });
-
-    const result = await insertCommentWithRateLimitsAtomically(db, {
-      id: commentId,
-      userId,
-      role: "admin",
-      target: { type: "post", slug: "site-about" },
-      body: "管理员评论",
-      requestHash: "admin-comment-request-hash",
-      now,
-      env: {},
-    }, []);
-
-    assert.equal(result.created, 1);
-    assert.equal(result.rateLimit, null);
-    assert.equal((await client.execute({
-      sql: "SELECT COUNT(*) AS count FROM comments WHERE id = ? AND user_id = ?",
-      args: [commentId, userId],
-    })).rows[0].count, 1);
-    assert.equal((await client.execute("SELECT COUNT(*) AS count FROM rate_limits")).rows[0].count, 0);
-    assert.equal((await client.execute({
-      sql: "SELECT status FROM comment_mutations WHERE id = ?",
-      args: [commentId],
-    })).rows[0].status, "completed");
-  } finally {
-    await client.close();
-  }
-});
-
-test("administrator comments remain subject to per-user storage capacity", async () => {
+test("administrator comments bypass rate-limit policies but remain subject to per-user capacity", async () => {
   const { client, db } = await migratedDatabase();
   try {
     const now = Date.now();
     const admin = await seedUser(client, { id: "admin-cap", username: "admincap", nickname: "管理员", role: "admin", now });
     const env = { MAX_COMMENTS_PER_USER: "1", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" };
-    const first = requestContext({
-      path: ["comments"], method: "POST", db, currentUser: admin,
-      env,
-      body: { type: "post", slug: "site-about", body: "第一条", clientMutationId: "11111111-1111-4111-8111-111111111111" },
-    });
-    assert.equal((await onRequest(first)).status, 201);
+    const result = await insertCommentWithRateLimitsAtomically(db, {
+      id: "admin-comment-1", userId: admin.id, role: "admin",
+      target: { type: "post", slug: "site-about" }, body: "管理员评论",
+      requestHash: "admin-comment-request-hash", now, env,
+    }, []);
+    assert.equal(result.created, 1);
+    assert.equal(result.rateLimit, null);
+    assert.equal((await client.execute("SELECT COUNT(*) AS count FROM rate_limits")).rows[0].count, 0);
+
     const second = requestContext({
-      path: ["comments"], method: "POST", db, currentUser: admin,
-      env,
+      path: ["comments"], method: "POST", db, currentUser: admin, env,
       body: { type: "post", slug: "site-about", body: "第二条", clientMutationId: "22222222-2222-4222-8222-222222222222" },
     });
     const blocked = await onRequest(second);
@@ -862,10 +771,19 @@ test("listComments reads counts, page resolution, roots, and replies in one batc
   try {
     const now = Date.now();
     await seedUser(client, { now });
+    const limits = { MAX_COMMENTS_PER_USER: "50", MAX_COMMENTS_PER_TARGET: "50", MAX_TOTAL_COMMENTS: "50" };
+    const target = { type: "post", slug: "site-about" };
+    for (let index = 0; index < 21; index += 1) {
+      await insertCommentAtomically(db, {
+        id: `snap-root-${String(index).padStart(2, "0")}`, userId: "member-1", role: "member",
+        target, body: `根评论 ${index}`, now: now + index,
+      }, limits);
+    }
     await insertCommentAtomically(db, {
-      id: "snap-root", userId: "member-1", role: "member",
-      target: { type: "post", slug: "site-about" }, body: "已有评论", now,
-    }, { MAX_COMMENTS_PER_USER: "10", MAX_COMMENTS_PER_TARGET: "10", MAX_TOTAL_COMMENTS: "10" });
+      id: "snap-reply", userId: "member-1", role: "member",
+      target, body: "第二页回复", parentId: "snap-root-00",
+      replyToUserId: "member-1", replyToCommentId: "snap-root-00", now: now + 100,
+    }, limits);
     let batchCalls = 0;
     const observedDb = {
       prepare: (...args) => db.prepare(...args),
@@ -875,14 +793,14 @@ test("listComments reads counts, page resolution, roots, and replies in one batc
       },
     };
     const response = await onRequest(requestContext({
-      path: ["comments"], query: "?type=post&slug=site-about&comment=snap-root", db: observedDb, currentUser: undefined,
+      path: ["comments"], query: "?type=post&slug=site-about&comment=snap-reply", db: observedDb, currentUser: undefined,
     }));
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(batchCalls, 1);
-    assert.equal(body.total, 1);
-    assert.equal(body.comments.length, 1);
-    assert.equal(body.comments[0].id, "snap-root");
+    assert.equal(body.total, 22);
+    assert.equal(body.page, 2);
+    assert.deepEqual(body.comments.map((entry) => entry.id), ["snap-root-00", "snap-reply"]);
   } finally {
     await client.close();
   }

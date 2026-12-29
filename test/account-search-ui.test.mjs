@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contentMeta } from "../src/community/accountData.ts";
-import { buildSearchItems, enabledSearchTypes, filterSearchItems, searchScopeOptions, searchScopeStyle } from "../src/components/searchModel.ts";
+import { buildSearchItems, enabledSearchTypes, filterSearchItems, searchScopeOptions } from "../src/components/searchModel.ts";
 
 test("the combined search feed applies newest-first ordering with stable ties", () => {
   const items = buildSearchItems([
@@ -13,11 +13,10 @@ test("the combined search feed applies newest-first ordering with stable ties", 
   assert.deepEqual(items.map((item) => item.id), ["post-a-post", "post-b-post", "poem-z-poem", "music-songs/a-song"]);
 });
 
-test("search scopes, filtering and indicator geometry follow optional sections", () => {
+test("search scopes and filtering follow optional sections", () => {
   assert.deepEqual(enabledSearchTypes({}), ["post"]);
   assert.deepEqual(enabledSearchTypes({ showPoems: true, showMusic: true }), ["post", "poem", "music"]);
   assert.deepEqual(searchScopeOptions({ showPoems: true }), [["all", "全部"], ["post", "文章"], ["poem", "小诗"]]);
-  assert.deepEqual(searchScopeStyle(3, 2), { "--search-scope-count": 3, "--search-scope-offset": "200%" });
 
   const items = buildSearchItems([
     { type: "post", key: "wind", title: "风中的文章", category: "评谈", date: "2026-08-29" },
@@ -38,19 +37,13 @@ test("music search emphasizes music names and keeps notes searchable as secondar
   assert.equal(items.find((item) => item.title === "Colors").note, undefined);
 });
 
-test("music account messages resolve nested slugs and derive their type from collection metadata", () => {
+test("music account messages resolve nested slugs and prefer sourceTitle over stored titles", () => {
   for (const [section, label] of [["songs", "歌曲"], ["albums", "专辑"], ["playlists", "歌单"]]) {
-    const item = { contentType: "music", contentSlug: `${section}/classical/example` };
+    const item = { contentType: "music", contentSlug: `${section}/classical/example`, contentTitle: "旧听后感标题" };
     const contentLookup = new Map([
-      [`music:${item.contentSlug}`, { title: "音乐名称", section }],
+      [`music:${item.contentSlug}`, { title: "听后感标题", sourceTitle: "音乐名称", section }],
     ]);
     assert.deepEqual(contentMeta(item, contentLookup), { title: "音乐名称", section: `音乐 · ${label}` });
-    assert.deepEqual(contentMeta(item, new Map()), { title: "classical/example", section: "音乐 · 内容" });
+    assert.deepEqual(contentMeta({ contentType: "music", contentSlug: item.contentSlug }, new Map()), { title: "classical/example", section: "音乐 · 内容" });
   }
-});
-
-test("music messages use the music title independently of the note and stored message title", () => {
-  const item = { contentType: "music", contentSlug: "albums/example", contentTitle: "旧听后感标题" };
-  const lookup = new Map([["music:albums/example", { title: "听后感标题", sourceTitle: "专辑名称", section: "albums" }]]);
-  assert.equal(contentMeta(item, lookup).title, "专辑名称");
 });

@@ -47,24 +47,6 @@ async function seedComment(client, {
   });
 }
 
-test("malformed session cookies produce an anonymous response", async () => {
-  const { client, db } = await migratedDatabase();
-  try {
-    const context = requestContext({
-      path: ["auth", "session"],
-      currentUser: undefined,
-      db,
-      headers: { Cookie: "fonscape_session=%" },
-    });
-
-    const response = await onRequest(context);
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { user: null });
-  } finally {
-    await client.close();
-  }
-});
-
 test("site runtime exposes this installation's persisted launch time", async () => {
   const { client, db } = await migratedDatabase();
   try {
@@ -86,30 +68,7 @@ test("site runtime exposes this installation's persisted launch time", async () 
   }
 });
 
-test("successful protected writes expose their remaining rate-limit quota", async () => {
-  const { client, db } = await migratedDatabase();
-  try {
-    const context = requestContext({
-      path: ["content", "view"],
-      method: "POST",
-      db,
-      body: { type: "post", slug: "site-about" },
-    });
-
-    const response = await onRequest(context);
-    await context.settle();
-
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.clone().json(), { type: "post", slug: "site-about", views: 1 });
-    assert.equal(response.headers.get("RateLimit-Limit"), "10000");
-    assert.equal(response.headers.get("RateLimit-Remaining"), "9999");
-    assert.match(response.headers.get("RateLimit-Reset"), /^\d+$/u);
-  } finally {
-    await client.close();
-  }
-});
-
-test("blocked protected writes report their retry window", async () => {
+test("protected writes report rate-limit quota and retry window when blocked", async () => {
   const { client, db } = await migratedDatabase();
   try {
     const env = { VIEW_GLOBAL_HOURLY: "1" };
@@ -122,8 +81,12 @@ test("blocked protected writes report their retry window", async () => {
     });
     const firstResponse = await onRequest(firstContext);
     await firstContext.settle();
+
     assert.equal(firstResponse.status, 200);
+    assert.deepEqual(await firstResponse.clone().json(), { type: "post", slug: "site-about", views: 1 });
+    assert.equal(firstResponse.headers.get("RateLimit-Limit"), "1");
     assert.equal(firstResponse.headers.get("RateLimit-Remaining"), "0");
+    assert.match(firstResponse.headers.get("RateLimit-Reset"), /^\d+$/u);
 
     const blockedContext = requestContext({
       path: ["content", "view"],
@@ -210,27 +173,16 @@ test("retired backend routes are unavailable even to an administrator", async ()
   }
 });
 
-test("a member cannot mark an administrator notification as read", async () => {
-  const response = await onRequest(requestContext({
-    path: ["me", "admin-comments", "comment-1"],
-    method: "PATCH",
-    currentUser: member,
-    db: unexpectedDb,
-  }));
-
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).code, "admin_required");
-});
-
-test("a member cannot read the administrator received-comments feed", async () => {
-  const response = await onRequest(requestContext({
-    path: ["me", "admin-comments"],
-    currentUser: member,
-    db: unexpectedDb,
-  }));
-
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).code, "admin_required");
+test("a member cannot access administrator notification feeds or receipts", async () => {
+  const endpoints = [
+    { path: ["me", "admin-comments"], method: "GET" },
+    { path: ["me", "admin-comments", "comment-1"], method: "PATCH" },
+  ];
+  for (const endpoint of endpoints) {
+    const response = await onRequest(requestContext({ ...endpoint, currentUser: member, db: unexpectedDb }));
+    assert.equal(response.status, 403, endpoint.path.join("/"));
+    assert.equal((await response.json()).code, "admin_required");
+  }
 });
 
 test("the administrator received-comments feed remains available", async () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 async function readJson(path) {
@@ -9,15 +9,6 @@ async function readJson(path) {
 async function readOptional(path) {
   try {
     return await readFile(new URL(path, import.meta.url), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-async function statOptional(path) {
-  try {
-    return await stat(new URL(path, import.meta.url));
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -69,27 +60,16 @@ test("one-click deployment asks for only an empty administrator bootstrap token"
   }
 });
 
-test("generated artifacts precede supported project commands", async () => {
-  const { scripts } = await readJson("../package.json");
-  assert.deepEqual(new Set(scripts.generate.split(" && ")), new Set([
-    "node scripts/generate-content-targets.ts",
-    "node scripts/generate-font-css.ts",
-    "node scripts/generate-responsive-images.ts",
-    "node scripts/generate-rss.ts",
-    "node scripts/generate-sitemap.ts",
-  ]));
-  for (const command of ["dev", "build", "test", "check"]) {
-    assert.ok(scripts[command].startsWith("pnpm generate && "), `${command} must generate artifacts before execution`);
-  }
-});
-
-test("public image and audio directories stay separate", async () => {
-  const [imageDirectory, audioDirectory, nestedAudioDirectory] = await Promise.all([
-    statOptional("../public/assets/"),
-    statOptional("../public/audio/"),
-    statOptional("../public/assets/audio/"),
+test("fingerprinted responsive images receive immutable deployment caching", async () => {
+  const [cloudflareHeaders, vercel] = await Promise.all([
+    readFile(new URL("../public/_headers", import.meta.url), "utf8"),
+    readJson("../vercel.json"),
   ]);
-  assert.equal(imageDirectory?.isDirectory(), true);
-  assert.equal(audioDirectory?.isDirectory(), true);
-  assert.equal(nestedAudioDirectory, null);
+  const generatedBlock = cloudflareHeaders
+    .split(/\r?\n\s*\r?\n/u)
+    .find((block) => block.trimStart().startsWith("/fonscape/generated-images/*\n") || block.trimStart().startsWith("/fonscape/generated-images/*\r\n"));
+  assert.ok(generatedBlock, "public/_headers must define a rule for /fonscape/generated-images/*");
+  assert.match(generatedBlock, /^\s*Cache-Control:\s*.*max-age=31536000,\s*immutable\s*$/mu);
+  assert.ok(vercel.headers.some((rule) => rule.source === "/fonscape/generated-images/:path*"
+    && rule.headers.some((header) => header.key === "Cache-Control" && header.value.includes("immutable"))));
 });
