@@ -176,3 +176,63 @@ test("global music and article accompaniment stay mutually exclusive across swit
     globalThis.Audio = previousAudio;
   }
 });
+
+test("source retry respects pause intent, avoids interrupting article audio, and calls play once when resuming", async () => {
+  const previousAudio = globalThis.Audio;
+  const previousFetch = globalThis.fetch;
+  let playCalls = 0;
+  class CountingAudio extends AudioFixture {
+    async play() {
+      playCalls += 1;
+      return super.play();
+    }
+  }
+  globalThis.Audio = CountingAudio;
+  AudioFixture.instances.length = 0;
+  globalThis.fetch = async (url) => new Response(JSON.stringify(
+    String(url).startsWith("/lyrics/") ? { lyric: "", translation: "" } : { tracks: tracks("9", 1), truncated: false },
+  ), { headers: { "Content-Type": "application/json" } });
+  const session = createMusicSession();
+  try {
+    await session.load(entry("9"));
+    const first = AudioFixture.instances.at(-1);
+    session.toggle();
+    assert.equal(session.getSnapshot().playing, false);
+    playCalls = 0;
+
+    first.emit("error");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(playCalls, 0, "paused track must not auto-play on source retry");
+    assert.equal(session.getSnapshot().playing, false);
+
+    // Paused global audio error while article accompaniment plays must not steal focus.
+    session.selectTrack(0, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    session.toggle();
+    const pausedGlobal = AudioFixture.instances.at(-1);
+    primeArticleAudio({ src: "/article-focus.mp3" });
+    const focusedArticle = AudioFixture.instances.at(-1);
+    playCalls = 0;
+    pausedGlobal.emit("error");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.notEqual(AudioFixture.instances.at(-1), pausedGlobal, "paused global audio must still replace failed source");
+    assert.equal(playCalls, 0);
+    assert.equal(focusedArticle.paused, false);
+
+    // Actively playing track retries with exactly one play() call.
+    session.selectTrack(0, false);
+    const active = AudioFixture.instances.at(-1);
+    session.toggle();
+    await new Promise((resolve) => setImmediate(resolve));
+    playCalls = 0;
+    active.emit("error");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(playCalls, 1, "active retry must invoke play() exactly once");
+    assert.equal(session.getSnapshot().playing, true);
+  } finally {
+    session.stop();
+    stopArticleAudio();
+    globalThis.Audio = previousAudio;
+    globalThis.fetch = previousFetch;
+  }
+});
