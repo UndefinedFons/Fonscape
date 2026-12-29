@@ -1,6 +1,6 @@
 import { use, useEffect, useRef, useState } from "react";
 import type { ContentMetadataByType, ContentType } from "./types.ts";
-import { getCollectionDescriptor, loadCollectionPageChunk } from "./content/index.ts";
+import { clearFailedContentRequests, getCollectionDescriptor, loadCollectionPageChunk } from "./content/index.ts";
 
 /** Render the first collection chunk, then append later chunks one at a time while idle. */
 export function useProgressiveCollection<T extends ContentType>(type: T): {
@@ -58,6 +58,7 @@ export function useProgressiveCollection<T extends ContentType>(type: T): {
     items,
     error,
     retry: () => {
+      clearFailedContentRequests();
       setError(null);
       setRetryVersion((version) => version + 1);
     },

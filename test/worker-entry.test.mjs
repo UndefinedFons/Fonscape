@@ -48,6 +48,38 @@ test("Worker delegates static assets, serves /admin/setup, and redirects retired
   assert.deepEqual(assetPaths, ["/posts", "/admin/setup"]);
 });
 
+test("Worker converts HTML SPA fallback for missing /fonscape/content/* assets to 404", async () => {
+  let cancelled = false;
+  const htmlFallbackEnv = {
+    ASSETS: {
+      fetch: async () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode("<!doctype html>")); controller.close(); },
+        cancel() { cancelled = true; },
+      }), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }),
+    },
+  };
+  const missing = await worker.fetch(
+    new Request("https://example.com/fonscape/content/entries/post/missing.json"),
+    htmlFallbackEnv,
+    executionContext(),
+  );
+  assert.equal(missing.status, 404);
+  assert.equal(cancelled, true);
+
+  const jsonEnv = {
+    ASSETS: {
+      fetch: async () => Response.json({ key: "ok" }),
+    },
+  };
+  const found = await worker.fetch(
+    new Request("https://example.com/fonscape/content/entries/post/ok.json"),
+    jsonEnv,
+    executionContext(),
+  );
+  assert.equal(found.status, 200);
+  assert.deepEqual(await found.json(), { key: "ok" });
+});
+
 test("Worker audio size metadata matches repository public/audio assets", async () => {
   const paths = (await repositoryAudioPaths(new URL("../public/audio/", import.meta.url))).sort();
   assert.deepEqual(paths, Object.keys(audioAssetSizes).sort());

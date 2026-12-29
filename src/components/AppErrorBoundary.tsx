@@ -1,5 +1,6 @@
 import { Component, lazy } from "react";
 import type { ComponentType, ErrorInfo, ReactNode } from "react";
+import { clearFailedContentRequests } from "../content/index.ts";
 
 interface ErrorBoundaryProps {
   children?: ReactNode;
@@ -80,10 +81,16 @@ export class RouteErrorBoundary extends Component<ErrorBoundaryProps, ErrorBound
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     if (error instanceof RouteModuleError) error.reset();
+    else if (error && typeof error === "object" && "reset" in error && typeof error.reset === "function") {
+      (error.reset as () => void)();
+    }
     console.error("Fonscape route content failed to render.", error, errorInfo.componentStack);
   }
 
-  retry = () => this.setState({ failed: false });
+  retry = () => {
+    clearFailedContentRequests();
+    this.setState({ failed: false });
+  };
 
   render() {
     return this.state.failed

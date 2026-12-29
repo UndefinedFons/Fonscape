@@ -5,7 +5,7 @@ import { X } from "@phosphor-icons/react/X";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
-import { loadSearchIndex, siteConfig } from "../content/index.ts";
+import { clearFailedContentRequests, loadSearchIndex, siteConfig } from "../content/index.ts";
 import { go } from "../routeState.ts";
 import { getMusicSectionIcon } from "../musicSections.ts";
 import { getSectionAvailability } from "../sectionAvailability.ts";
@@ -92,7 +92,10 @@ export function SearchDialog({ onClose }: { onClose: (callback?: (() => void) | 
         ) : searchIndex.error ? (
           <div className="no-results search-load-error">
             <span>{searchIndex.error}</span>
-            <button type="button" onClick={() => setSearchIndexAttempt((attempt) => attempt + 1)}>
+            <button type="button" onClick={() => {
+              clearFailedContentRequests();
+              setSearchIndexAttempt((attempt) => attempt + 1);
+            }}>
               重试
             </button>
           </div>

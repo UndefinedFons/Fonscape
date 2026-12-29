@@ -84,6 +84,18 @@ export default {
         "/audio",
       ));
     }
+    if (pathname.startsWith("/fonscape/content/")) {
+      const response = await env.ASSETS.fetch(request);
+      const contentType = response.headers.get("Content-Type") || "";
+      if (response.ok && /\b(?:text\/html|application\/xhtml\+xml)\b/iu.test(contentType)) {
+        await response.body?.cancel?.();
+        return new Response("Not Found", {
+          status: 404,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        });
+      }
+      return response;
+    }
     const adminRedirect = adminRouteRedirect(request);
     if (adminRedirect) return adminRedirect;
     return env.ASSETS.fetch(request);

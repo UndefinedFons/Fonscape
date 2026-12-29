@@ -131,3 +131,56 @@ test("route preload script requires two-segment music slugs and guards rejected 
   assert.deepEqual(valid.fetched, ["/fonscape/content/entries/music/songs/demo.json"]);
   assert.deepEqual(valid.unhandled, []);
 });
+
+test("failed content entry requests stay cached until explicit reset and distinguish 404, 503, and HTML fallback", async () => {
+  const { clearFailedContentRequests, ContentLoadError, loadContentEntry } = await import("../src/content/index.ts");
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let mode = "503";
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (mode === "404") return new Response("Not Found", { status: 404 });
+    if (mode === "html") return new Response("<!doctype html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    if (mode === "503") return new Response("Unavailable", { status: 503 });
+    return Response.json({
+      key: "recovered",
+      source: "src/content/posts/recovered.md",
+      body: "/fonscape/content/bodies/post/recovered.md",
+      raw: "---\ntitle: 恢复\ndate: 2026-09-06\ncategory: 记录\n---\n\n正文。",
+      responsiveImages: {},
+    });
+  };
+  try {
+    clearFailedContentRequests();
+    mode = "404";
+    assert.equal(await loadContentEntry("post", "missing-404"), null);
+
+    mode = "503";
+    const first = loadContentEntry("post", "transient-503");
+    const second = loadContentEntry("post", "transient-503");
+    assert.equal(first, second);
+    const err503 = await first.catch((error) => error);
+    assert.ok(err503 instanceof ContentLoadError);
+    assert.equal(err503.kind, "http");
+    assert.equal(err503.status, 503);
+    assert.equal(typeof err503.reset, "function");
+    assert.equal(loadContentEntry("post", "transient-503"), first, "rejected promise must stay cached for React use()");
+    assert.equal(calls, 2);
+
+    err503.reset();
+    mode = "html";
+    const errHtml = await loadContentEntry("post", "transient-503").catch((error) => error);
+    assert.ok(errHtml instanceof ContentLoadError);
+    assert.equal(errHtml.kind, "invalid");
+    assert.equal(calls, 3);
+
+    clearFailedContentRequests();
+    mode = "ok";
+    const recovered = await loadContentEntry("post", "recovered");
+    assert.equal(recovered.title, "恢复");
+    assert.equal(calls, 4);
+  } finally {
+    clearFailedContentRequests();
+    globalThis.fetch = originalFetch;
+  }
+});

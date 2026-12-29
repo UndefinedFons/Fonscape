@@ -61,7 +61,7 @@
       "destination": "/api/fonscape?__fonscape_path=:path*"
     },
     {
-      "source": "/:path((?!api(?:/|$)).*)",
+      "source": "/:path((?!api(?:/|$)|fonscape/content(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]
