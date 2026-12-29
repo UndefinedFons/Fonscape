@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FrameCorners } from "@phosphor-icons/react/FrameCorners";
 import { Info } from "@phosphor-icons/react/Info";
@@ -30,8 +30,10 @@ const ALERT_ICONS: Record<AlertType, PhosphorIcon> = {
 const MAX_MERMAID_SOURCE_LENGTH = 12000;
 const MAX_MERMAID_SVG_CACHE = 32;
 const MIN_LIGHTBOX_SCALE = 0.3;
+const MIN_FIT_SCALE = 0.08;
 const MAX_LIGHTBOX_SCALE = 4;
 const WIDE_MERMAID_THRESHOLD = 750;
+const INLINE_VIEWBOX_PADDING = 12;
 const CSS_THEMED_MERMAID_TYPES = /^\s*(?:flowchart|graph|sequenceDiagram)\b/mu;
 
 function clamp(value: number, min: number, max: number): number {
@@ -240,6 +242,81 @@ interface ContentMetrics {
 
 const NON_VISUAL_SVG_TAGS = new Set(["defs", "style", "title", "desc", "metadata"]);
 
+function measureSvgContentBounds(svgEl: SVGSVGElement): { minX: number; minY: number; width: number; height: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let useScreenCtm = false;
+  let rootInverse: DOMMatrix | null = null;
+  try {
+    const screenCtm = typeof svgEl.getScreenCTM === "function" ? svgEl.getScreenCTM() : null;
+    if (screenCtm) {
+      useScreenCtm = true;
+      rootInverse = screenCtm.inverse();
+    } else if (typeof svgEl.getCTM === "function") {
+      const ctm = svgEl.getCTM();
+      if (ctm) rootInverse = ctm.inverse();
+    }
+  } catch {
+    rootInverse = null;
+  }
+  for (const child of svgEl.children) {
+    if (NON_VISUAL_SVG_TAGS.has(child.localName.toLowerCase())) continue;
+    if (typeof (child as SVGGraphicsElement).getBBox !== "function") continue;
+    const graphicsChild = child as SVGGraphicsElement;
+    try {
+      const bbox = graphicsChild.getBBox();
+      if (Number.isFinite(bbox.x) && Number.isFinite(bbox.y) && bbox.width > 0 && bbox.height > 0) {
+        let rel: DOMMatrix | null = null;
+        if (rootInverse) {
+          try {
+            const childCtm = useScreenCtm
+              ? (typeof graphicsChild.getScreenCTM === "function" ? graphicsChild.getScreenCTM() : null)
+              : (typeof graphicsChild.getCTM === "function" ? graphicsChild.getCTM() : null);
+            if (childCtm) rel = rootInverse.multiply(childCtm);
+          } catch {
+            rel = null;
+          }
+        }
+        const corners = [
+          [bbox.x, bbox.y],
+          [bbox.x + bbox.width, bbox.y],
+          [bbox.x, bbox.y + bbox.height],
+          [bbox.x + bbox.width, bbox.y + bbox.height],
+        ];
+        for (const [px, py] of corners) {
+          const tx = rel ? rel.a * px + rel.c * py + rel.e : px;
+          const ty = rel ? rel.b * px + rel.d * py + rel.f : py;
+          if (Number.isFinite(tx) && Number.isFinite(ty)) {
+            minX = Math.min(minX, tx);
+            minY = Math.min(minY, ty);
+            maxX = Math.max(maxX, tx);
+            maxY = Math.max(maxY, ty);
+          }
+        }
+      }
+    } catch {
+      // Ignore non-rendered SVG elements.
+    }
+  }
+  if (!Number.isFinite(minX) && typeof svgEl.getBBox === "function") {
+    try {
+      const bbox = svgEl.getBBox();
+      if (bbox.width > 0 && bbox.height > 0) {
+        minX = bbox.x;
+        minY = bbox.y;
+        maxX = bbox.x + bbox.width;
+        maxY = bbox.y + bbox.height;
+      }
+    } catch {
+      // Fall back to viewBox dimensions.
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX || maxY <= minY) return null;
+  return { minX, minY, width: maxX - minX, height: maxY - minY };
+}
+
 function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -258,6 +335,10 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
   const [view, setView] = useState<{ scale: number; x: number; y: number }>({ scale: 1, x: 0, y: 0 });
   const viewRef = useRef(view);
   viewRef.current = view;
+  const minScale = Math.min(MIN_LIGHTBOX_SCALE, fitView.scale);
+  const minScaleRef = useRef(minScale);
+  minScaleRef.current = minScale;
+  const modalHtml = useMemo(() => ({ __html: svg }), [svg]);
 
   useModalFocus(dialogRef, true, returnFocusRef);
 
@@ -295,79 +376,17 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
     const vbW = hasViewBox ? vbAttr![2] : fallbackDims.width;
     const vbH = hasViewBox ? vbAttr![3] : fallbackDims.height;
 
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    let rootInverse: DOMMatrix | null = null;
-    try {
-      const rootCtm = svgEl.getScreenCTM() ?? svgEl.getCTM();
-      if (rootCtm) rootInverse = rootCtm.inverse();
-    } catch {
-      rootInverse = null;
-    }
-    for (const child of svgEl.children) {
-      if (NON_VISUAL_SVG_TAGS.has(child.localName.toLowerCase())) continue;
-      if (typeof (child as SVGGraphicsElement).getBBox !== "function") continue;
-      const graphicsChild = child as SVGGraphicsElement;
-      try {
-        const bbox = graphicsChild.getBBox();
-        if (Number.isFinite(bbox.x) && Number.isFinite(bbox.y) && bbox.width > 0 && bbox.height > 0) {
-          let rel: DOMMatrix | null = null;
-          if (rootInverse && typeof graphicsChild.getScreenCTM === "function") {
-            try {
-              const childCtm = graphicsChild.getScreenCTM() ?? graphicsChild.getCTM();
-              if (childCtm) rel = rootInverse.multiply(childCtm);
-            } catch {
-              rel = null;
-            }
-          }
-          const corners = [
-            [bbox.x, bbox.y],
-            [bbox.x + bbox.width, bbox.y],
-            [bbox.x, bbox.y + bbox.height],
-            [bbox.x + bbox.width, bbox.y + bbox.height],
-          ];
-          for (const [px, py] of corners) {
-            const tx = rel ? rel.a * px + rel.c * py + rel.e : px;
-            const ty = rel ? rel.b * px + rel.d * py + rel.f : py;
-            if (Number.isFinite(tx) && Number.isFinite(ty)) {
-              minX = Math.min(minX, tx);
-              minY = Math.min(minY, ty);
-              maxX = Math.max(maxX, tx);
-              maxY = Math.max(maxY, ty);
-            }
-          }
-        }
-      } catch {
-        // Ignore non-rendered SVG elements.
-      }
-    }
-    if (!Number.isFinite(minX) && typeof svgEl.getBBox === "function") {
-      try {
-        const bbox = svgEl.getBBox();
-        if (bbox.width > 0 && bbox.height > 0) {
-          minX = bbox.x;
-          minY = bbox.y;
-          maxX = bbox.x + bbox.width;
-          maxY = bbox.y + bbox.height;
-        }
-      } catch {
-        // Fall back to viewBox dimensions.
-      }
-    }
-    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX || maxY <= minY) {
+    const bounds = measureSvgContentBounds(svgEl);
+    if (!bounds) {
       const next = { width: vbW, height: vbH, offsetX: 0, offsetY: 0 };
       metricsRef.current = next;
       return next;
     }
-    const width = maxX - minX;
-    const height = maxY - minY;
     const next = {
-      width,
-      height,
-      offsetX: (vbX + vbW / 2) - (minX + width / 2),
-      offsetY: (vbY + vbH / 2) - (minY + height / 2),
+      width: bounds.width,
+      height: bounds.height,
+      offsetX: (vbX + vbW / 2) - (bounds.minX + bounds.width / 2),
+      offsetY: (vbY + vbH / 2) - (bounds.minY + bounds.height / 2),
     };
     metricsRef.current = next;
     return next;
@@ -404,7 +423,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
     if (!viewW || !viewH) return { scale: 1, x: 0, y: 0 };
     const padX = viewW < 640 ? 28 : 64;
     const padY = viewH < 540 ? 28 : 48;
-    const scale = clamp(Math.min((viewW - padX) / metrics.width, (viewH - padY) / metrics.height), 0.25, 1.35);
+    const scale = clamp(Math.min((viewW - padX) / metrics.width, (viewH - padY) / metrics.height), MIN_FIT_SCALE, 1.35);
     return {
       scale,
       x: metrics.offsetX * scale,
@@ -421,7 +440,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
   }, [cancelViewTransition, clampView, computeFitView, triggerViewTransition]);
 
   const zoomAt = useCallback((nextScaleRaw: number, clientX?: number, clientY?: number, animate = false) => {
-    const nextScale = clamp(nextScaleRaw, MIN_LIGHTBOX_SCALE, MAX_LIGHTBOX_SCALE);
+    const nextScale = clamp(nextScaleRaw, minScaleRef.current, MAX_LIGHTBOX_SCALE);
     const viewport = viewportRef.current;
     const current = viewRef.current;
     if (animate) triggerViewTransition();
@@ -545,7 +564,7 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
       const pinch = pinchRef.current;
-      const nextScale = clamp(pinch.scale * (dist / pinch.dist), MIN_LIGHTBOX_SCALE, MAX_LIGHTBOX_SCALE);
+      const nextScale = clamp(pinch.scale * (dist / pinch.dist), minScaleRef.current, MAX_LIGHTBOX_SCALE);
       const viewport = viewportRef.current;
       if (!viewport) return;
       const rect = viewport.getBoundingClientRect();
@@ -631,12 +650,12 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
             ref={canvasRef}
             className={`mermaid-lightbox-canvas${animating ? " is-animating" : ""}`}
             style={{ transform: `translate3d(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px), 0) scale(${view.scale})` }}
-            dangerouslySetInnerHTML={{ __html: svg }}
+            dangerouslySetInnerHTML={modalHtml}
           />
         </div>
         <footer className="mermaid-lightbox-footer">
           <div className="mermaid-lightbox-toolbar" role="toolbar" aria-label="图表缩放控制">
-            <button type="button" onClick={() => zoomAt(viewRef.current.scale / 1.25, undefined, undefined, true)} disabled={view.scale <= MIN_LIGHTBOX_SCALE + 0.01} aria-label="缩小">
+            <button type="button" onClick={() => zoomAt(viewRef.current.scale / 1.25, undefined, undefined, true)} disabled={view.scale <= minScale + 0.01} aria-label="缩小">
               <Minus size={15} weight="bold" aria-hidden="true" />
             </button>
             <button
@@ -717,6 +736,26 @@ export function MermaidDiagram({ source }: { source: string }) {
     return () => { active = false; };
   }, [generatedId, source, effectiveTheme]);
 
+  const inlineHtml = useMemo(() => ({ __html: state.svg }), [state.svg]);
+
+  useLayoutEffect(() => {
+    if (state.status !== "ready") return;
+    const svgEl = triggerRef.current?.querySelector("svg");
+    if (!svgEl) return;
+    const bounds = measureSvgContentBounds(svgEl);
+    if (!bounds) return;
+    const nextX = Number((bounds.minX - INLINE_VIEWBOX_PADDING).toFixed(2));
+    const nextY = Number((bounds.minY - INLINE_VIEWBOX_PADDING).toFixed(2));
+    const nextW = Number((bounds.width + INLINE_VIEWBOX_PADDING * 2).toFixed(2));
+    const nextH = Number((bounds.height + INLINE_VIEWBOX_PADDING * 2).toFixed(2));
+    svgEl.setAttribute("viewBox", `${nextX} ${nextY} ${nextW} ${nextH}`);
+    svgEl.setAttribute("width", String(nextW));
+    svgEl.setAttribute("height", String(nextH));
+    svgEl.style.width = `${nextW}px`;
+    svgEl.style.maxWidth = "100%";
+    svgEl.style.height = "auto";
+  }, [state.status, state.svg]);
+
   const handleStageClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement | null)?.closest?.("a")) return;
     setLightboxOpen(true);
@@ -741,7 +780,7 @@ export function MermaidDiagram({ source }: { source: string }) {
         aria-label="放大查看 Mermaid 图表"
         onClick={handleStageClick}
         onKeyDown={handleStageKeyDown}
-        dangerouslySetInnerHTML={{ __html: state.svg }}
+        dangerouslySetInnerHTML={inlineHtml}
       />
       {lightboxOpen && (
         <MermaidLightbox
