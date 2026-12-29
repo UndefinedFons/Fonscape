@@ -45,8 +45,78 @@ const entryRequests = new Map<string, Promise<unknown>>();
 const collectionRequests = new Map<string, Promise<unknown>>();
 const featuredRequests = new Map<string, Promise<unknown>>();
 const searchIndexRequests = new Map<string, Promise<unknown>>();
+const failedRequests = new Map<Promise<unknown>, () => void>();
 const emptyCollection: readonly never[] = Object.freeze([]);
 const emptyCollectionRequest = Promise.resolve(emptyCollection);
+
+export type ContentLoadErrorKind = "http" | "network" | "invalid";
+
+export class ContentLoadError extends Error {
+  readonly kind: ContentLoadErrorKind;
+  readonly status?: number;
+  reset?: () => void;
+
+  constructor(message: string, kind: ContentLoadErrorKind, options: { status?: number; cause?: unknown } = {}) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "ContentLoadError";
+    this.kind = kind;
+    if (options.status !== undefined) this.status = options.status;
+  }
+}
+
+function isHtmlContentType(contentType: string | null): boolean {
+  return /\b(?:text\/html|application\/xhtml\+xml)\b/iu.test(contentType || "");
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isValidCollectionEntry(type: string, entry: unknown): boolean {
+  if (!isPlainRecord(entry) || !isNonEmptyString(entry.slug)) return false;
+  if (type === "poem") return typeof entry.title === "string" && isStringArray(entry.previewLines) && isOptionalString(entry.date);
+  if (type === "music") {
+    return isNonEmptyString(entry.section)
+      && isOptionalString(entry.title)
+      && isOptionalString(entry.sourceTitle)
+      && isOptionalString(entry.date);
+  }
+  if (type === "post") {
+    return typeof entry.title === "string"
+      && isOptionalString(entry.category)
+      && isOptionalString(entry.excerpt)
+      && isOptionalString(entry.date)
+      && (entry.tags === undefined || isStringArray(entry.tags))
+      && (entry.series === undefined || entry.series === null || typeof entry.series === "string");
+  }
+  return isOptionalString(entry.title);
+}
+
+function isValidIndexEntry(entry: unknown): boolean {
+  if (!isPlainRecord(entry)) return false;
+  return isNonEmptyString(entry.key) || isNonEmptyString(entry.slug);
+}
+
+function isValidFeaturedEntry(entry: unknown): boolean {
+  if (!isPlainRecord(entry) || !isNonEmptyString(entry.slug)) return false;
+  return entry.title === undefined || typeof entry.title === "string";
+}
+
+export function clearFailedContentRequests(): void {
+  for (const evict of [...failedRequests.values()]) evict();
+}
 
 function pathFor(kind: string, type: string, value: unknown) {
   const suffix = value === undefined ? "" : `/${encodeURIComponent(String(value))}`;
@@ -67,18 +137,45 @@ async function fetchJson<T>(path: string, label: string, preloaded?: Promise<Res
       response = null;
     }
   }
-  if (!response) response = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!response.ok) {
-    const error = Object.assign(new Error(`${label}加载失败：${response.status}。`), { status: response.status });
-    throw error;
+  if (!response) {
+    try {
+      response = await fetch(path, { headers: { Accept: "application/json" } });
+    } catch (error) {
+      throw new ContentLoadError(`${label}加载失败：网络异常。`, "network", { cause: error });
+    }
   }
-  return response.json();
+  if (!response.ok) {
+    throw new ContentLoadError(`${label}加载失败：${response.status}。`, "http", { status: response.status });
+  }
+  if (isHtmlContentType(response.headers.get("content-type"))) {
+    throw new ContentLoadError(`${label}返回了无效的网页响应。`, "invalid");
+  }
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new ContentLoadError(`${label}格式无效。`, "invalid", { cause: error });
+  }
 }
 
 function cachedRequest<T>(cache: Map<string, Promise<unknown>>, key: string, request: () => T | Promise<T>): Promise<T> {
   if (!cache.has(key)) {
     const promise = Promise.resolve().then(request).catch((error) => {
-      cache.delete(key);
+      // Keep the rejected promise in cache while React 19 `use()` unwinds to
+      // the error boundary; otherwise re-rendering recreates the request in a
+      // loop. Evict only on explicit reset / retry or the next preload attempt.
+      const evict = () => {
+        if (cache.get(key) === promise) cache.delete(key);
+        failedRequests.delete(promise);
+      };
+      failedRequests.set(promise, evict);
+      if (error && typeof error === "object" && Object.isExtensible(error)) {
+        const target = error as { reset?: () => void };
+        const previousReset = typeof target.reset === "function" ? target.reset : undefined;
+        target.reset = () => {
+          previousReset?.();
+          evict();
+        };
+      }
       throw error;
     });
     cache.set(key, promise);
@@ -101,7 +198,9 @@ export function loadCollectionPageChunk<T extends string>(type: T, index: number
   const key = `${type}:${index}`;
   return cachedRequest(pageRequests, key, () => fetchJson<CollectionMetadata<T>[]>(pathFor("pages", type, index), `${type} 内容分块`)
     .then((value) => {
-      if (!Array.isArray(value)) throw new Error(`${type} 内容分块格式无效。`);
+      if (!Array.isArray(value) || value.some((entry) => !isValidCollectionEntry(type, entry))) {
+        throw new ContentLoadError(`${type} 内容分块格式无效。`, "invalid");
+      }
       value.forEach((entry) => registerResponsiveImages(entry?.responsiveImages));
       return Object.freeze(value.map((entry) => Object.freeze({ ...entry }) as CollectionMetadata<T>));
     }));
@@ -121,7 +220,9 @@ function loadIndex<T>(type: string, kind: string, count: number, cache: Map<stri
   return cachedRequest(cache, type, () => Promise.all(
     Array.from({ length: count }, (_, index) => fetchJson<T[]>(pathFor(kind, type, index), `${type} ${kind} 索引`)),
   ).then((chunks) => {
-    if (chunks.some((chunk) => !Array.isArray(chunk))) throw new Error(`${type} ${kind} 索引格式无效。`);
+    if (chunks.some((chunk) => !Array.isArray(chunk) || chunk.some((entry) => !isValidIndexEntry(entry)))) {
+      throw new ContentLoadError(`${type} ${kind} 索引格式无效。`, "invalid");
+    }
     return Object.freeze(chunks.flat().map((entry) => Object.freeze({ ...entry })));
   }));
 }
@@ -163,15 +264,25 @@ export function loadContentEntry(type: string, key: string, parser: ContentParse
       throw error;
     }
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || typeof metadata.body !== "string") {
-      throw new Error(`${type} 内容 metadata 无效。`);
+      throw new ContentLoadError(`${type} 内容 metadata 无效。`, "invalid");
     }
     registerResponsiveImages(metadata.responsiveImages);
     let source: string;
     if (typeof metadata.raw === "string") {
       source = metadata.raw;
     } else {
-      const response = await fetch(metadata.body, { headers: { Accept: "text/markdown, text/plain" } });
-      if (!response.ok) throw new Error(`${type} 内容正文加载失败：${response.status}。`);
+      let response: Response;
+      try {
+        response = await fetch(metadata.body, { headers: { Accept: "text/markdown, text/plain" } });
+      } catch (error) {
+        throw new ContentLoadError(`${type} 内容正文加载失败：网络异常。`, "network", { cause: error });
+      }
+      if (!response.ok) {
+        throw new ContentLoadError(`${type} 内容正文加载失败：${response.status}。`, "http", { status: response.status });
+      }
+      if (isHtmlContentType(response.headers.get("content-type"))) {
+        throw new ContentLoadError(`${type} 内容正文返回了无效的网页响应。`, "invalid");
+      }
       source = await response.text();
     }
     if (typeof parser !== "function") {
@@ -179,7 +290,7 @@ export function loadContentEntry(type: string, key: string, parser: ContentParse
       return Object.freeze({ ...rest, content: source });
     }
     const entry = parser(metadata.source, source);
-    if (keyFor[type]?.(entry) !== normalizedKey) throw new Error(`${type} 内容 metadata 与正文不一致。`);
+    if (keyFor[type]?.(entry) !== normalizedKey) throw new ContentLoadError(`${type} 内容 metadata 与正文不一致。`, "invalid");
     const { key: _key, source: _source, body: _body, raw: _raw, ...lightweight } = metadata;
     return Object.freeze({ ...lightweight, ...entry });
   });
@@ -203,7 +314,9 @@ export function loadFeaturedChunk<T extends string>(type: T, index: number): Pro
   const key = `${type}:${index}`;
   return cachedRequest(featuredRequests, key, () => fetchJson<CollectionMetadata<T>[]>(pathFor("featured", type, index), `${type} 置顶内容`)
     .then((value) => {
-      if (!Array.isArray(value)) throw new Error(`${type} 置顶内容格式无效。`);
+      if (!Array.isArray(value) || value.some((entry) => !isValidFeaturedEntry(entry))) {
+        throw new ContentLoadError(`${type} 置顶内容格式无效。`, "invalid");
+      }
       value.forEach((entry) => registerResponsiveImages(entry?.responsiveImages));
       return Object.freeze(value.map((entry) => Object.freeze({ ...entry }) as CollectionMetadata<T>));
     }));

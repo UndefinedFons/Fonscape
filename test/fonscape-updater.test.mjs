@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
@@ -58,7 +58,7 @@ async function createUpdaterFixture(context) {
     const [name] = await readdir(rootDir);
     return join(rootDir, name);
   };
-  const rollback = (backupPath) => main(["update", "--project", project, "--rollback", relative(project, backupPath)]);
+  const rollback = (backupPath, extra = []) => main(["update", "--project", project, "--rollback", relative(project, backupPath), ...extra]);
   const resolutionsDir = join(project, ".fonscape-update", "conflicts", "1.0.0-to-1.1.0", "resolved");
   return { root, source, target, project, resolutionsDir, update, latestBackup, rollback };
 }
@@ -260,4 +260,65 @@ test("manifest ownership, version markers, and rollback guards abort before modi
   await assert.rejects(rollbackSite.rollback(backup), /备份文件缺失或不是普通文件/u);
   await writeJson(metaPath, { ...meta, entries: [{ path: "../escape.txt", present: false, mode: null }] });
   await assert.rejects(rollbackSite.rollback(backup), /不安全的路径/u);
+});
+
+test("manual rollback refuses to overwrite post-upgrade edits unless forced with safety snapshot", async (context) => {
+  const site = await createUpdaterFixture(context);
+  await site.update(["--apply"]);
+  const backup = await site.latestBackup();
+
+  await put(site.project, "src/App.jsx", "const version = 'user-edit';\n");
+  await put(site.project, "scripts/new-feature.mjs", "export const enabled = false;\n");
+  await assert.rejects(site.rollback(backup), /升级后被修改[\s\S]*scripts\/new-feature\.mjs[\s\S]*src\/App\.jsx/u);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'user-edit';\n");
+  assert.equal(await readFile(join(site.project, "scripts/new-feature.mjs"), "utf8"), "export const enabled = false;\n");
+
+  await site.rollback(backup, ["--force"]);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  await assert.rejects(access(join(site.project, "scripts/new-feature.mjs")), { code: "ENOENT" });
+
+  const preRollbackRoot = join(site.project, ".fonscape-update", "pre-rollback");
+  const [snapshotName] = await readdir(preRollbackRoot);
+  assert.equal(await readFile(join(preRollbackRoot, snapshotName, "files", "src/App.jsx"), "utf8"), "const version = 'user-edit';\n");
+  assert.equal(await readFile(join(preRollbackRoot, snapshotName, "files", "scripts/new-feature.mjs"), "utf8"), "export const enabled = false;\n");
+
+  // Unmodified upgrade still rolls back without --force.
+  const cleanSite = await createUpdaterFixture(context);
+  await cleanSite.update(["--apply"]);
+  const cleanBackup = await cleanSite.latestBackup();
+  await cleanSite.rollback(cleanBackup);
+  assert.equal(await readFile(join(cleanSite.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  await assert.rejects(access(join(cleanSite.project, "scripts/new-feature.mjs")), { code: "ENOENT" });
+
+  // Permission-only post-upgrade edit must also be protected and restored cleanly under --force.
+  const modeSite = await createUpdaterFixture(context);
+  const appPath = join(modeSite.project, "src/App.jsx");
+  const originalMode = (await stat(appPath)).mode & 0o777;
+  const editedMode = originalMode === 0o755 ? 0o644 : 0o755;
+  await modeSite.update(["--apply"]);
+  const modeBackup = await modeSite.latestBackup();
+  await chmod(appPath, editedMode);
+  await assert.rejects(modeSite.rollback(modeBackup), /权限变更[\s\S]*src\/App\.jsx/u);
+  assert.equal((await stat(appPath)).mode & 0o777, editedMode);
+  await modeSite.rollback(modeBackup, ["--force"]);
+  assert.equal((await stat(appPath)).mode & 0o777, originalMode);
+
+  // Legacy backup without afterHash/afterMode is unverifiable and requires --force + snapshot.
+  const legacySite = await createUpdaterFixture(context);
+  await legacySite.update(["--apply"]);
+  const legacyBackup = await legacySite.latestBackup();
+  const legacyMetaPath = join(legacyBackup, "backup.json");
+  const legacyMeta = await readJson(legacyMetaPath);
+  await writeJson(legacyMetaPath, {
+    ...legacyMeta,
+    entries: legacyMeta.entries.map(({ afterHash: _hash, afterMode: _mode, ...entry }) => entry),
+  });
+  await put(legacySite.project, "src/App.jsx", "const version = 'legacy-edit';\n");
+  await assert.rejects(legacySite.rollback(legacyBackup), /缺少升级后校验哈希[\s\S]*src\/App\.jsx/u);
+  assert.equal(await readFile(join(legacySite.project, "src/App.jsx"), "utf8"), "const version = 'legacy-edit';\n");
+  await legacySite.rollback(legacyBackup, ["--force"]);
+  assert.equal(await readFile(join(legacySite.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  const legacyPreRollback = join(legacySite.project, ".fonscape-update", "pre-rollback");
+  const [legacySnapshot] = await readdir(legacyPreRollback);
+  assert.equal(await readFile(join(legacyPreRollback, legacySnapshot, "files", "src/App.jsx"), "utf8"), "const version = 'legacy-edit';\n");
 });

@@ -63,7 +63,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const project = resolve(options.project);
   await assertNoSymlink(project, "项目根目录");
   if (options.rollback) {
-    await rollback(project, options.rollback);
+    const { safetyBackup } = await rollback(project, options.rollback, { force: Boolean(options.force) });
+    if (safetyBackup) console.log(`已先保存升级后改动的安全副本：${relative(project, safetyBackup)}`);
     console.log(`已从备份恢复：${options.rollback}`);
     return;
   }

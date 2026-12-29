@@ -10,7 +10,7 @@ import { UserCircle } from "@phosphor-icons/react/UserCircle";
 import { Avatar } from "./Avatar.tsx";
 import { AVATAR_MAX_BYTES, api, compressAvatar, validateAvatarFile } from "./api.ts";
 import { useCommunity } from "./CommunityProvider.tsx";
-import { loadSearchIndex, siteConfig } from "../content/index.ts";
+import { clearFailedContentRequests, loadSearchIndex, siteConfig } from "../content/index.ts";
 import { getEnabledCollectionTypes } from "../sectionAvailability.ts";
 import { invalidateAccountData, loadMyComments, loadMyReplies, loadReceivedComments } from "./accountData.ts";
 import { MyMessages, MyReplies, ReceivedComments } from "./AccountFeeds.tsx";
@@ -222,7 +222,10 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
             ) : titleIndex.error ? (
               <p className="community-inline-error" role="alert">
                 内容标题暂时无法加载。
-                <button type="button" onClick={() => setTitleIndexAttempt((attempt) => attempt + 1)}>
+                <button type="button" onClick={() => {
+                  clearFailedContentRequests();
+                  setTitleIndexAttempt((attempt) => attempt + 1);
+                }}>
                   重试
                 </button>
               </p>

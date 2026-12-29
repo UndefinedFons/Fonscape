@@ -9,7 +9,7 @@ import { MusicNotes } from "@phosphor-icons/react/MusicNotes";
 import { TextAa } from "@phosphor-icons/react/TextAa";
 import { UserCircle } from "@phosphor-icons/react/UserCircle";
 import { useEffect, useState } from "react";
-import { authorProfile, contentRoute, homeContent, loadFeaturedChunk, siteConfig } from "../content/index.ts";
+import { authorProfile, clearFailedContentRequests, contentRoute, homeContent, loadFeaturedChunk, siteConfig } from "../content/index.ts";
 import { ArticleCover } from "../components/Cards.tsx";
 import { HeroShell } from "../components/PageHero.tsx";
 import { useHorizontalScroller } from "../hooks.ts";
@@ -158,6 +158,7 @@ export function HomePage({ stats, onStatsTargets }: { stats: ContentStats; onSta
     const next = (featuredState.current + 1) % featuredCount;
     if (next >= featuredPosts.length) {
       setFeaturedLoading(true);
+      clearFailedContentRequests();
       loadFeaturedChunk("post", Math.floor(next / homeContent.featuredChunkSize)).then((chunk) => {
         setFeaturedPosts((loaded) => loaded.length > next ? loaded : [...loaded, ...chunk]);
         setFeaturedState((current) => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches

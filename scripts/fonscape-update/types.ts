@@ -56,6 +56,7 @@ export interface UpdateOptions {
   apply: boolean;
   project: string;
   reconcile_theme?: boolean;
+  force?: boolean;
   help?: boolean;
   from?: string;
   to?: string;
@@ -69,8 +70,8 @@ export interface UpdateOptions {
 }
 
 export type BackupEntry =
-  | { path: string; present: true; mode: number }
-  | { path: string; present: false; mode: null };
+  | { path: string; present: true; mode: number; afterHash?: string | null; afterMode?: number | null }
+  | { path: string; present: false; mode: null; afterHash?: string | null; afterMode?: number | null };
 
 export interface BackupMetadata {
   schemaVersion: 1;

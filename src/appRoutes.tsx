@@ -6,7 +6,7 @@ import { UserCircle } from "@phosphor-icons/react/UserCircle";
 import { Suspense } from "react";
 import type { ReactNode } from "react";
 import { retryableLazy } from "./components/AppErrorBoundary.tsx";
-import { loadCollectionPageChunk, loadMusicReview, loadPoem, loadPost, siteConfig } from "./content/index.ts";
+import { clearFailedContentRequests, loadCollectionPageChunk, loadMusicReview, loadPoem, loadPost, siteConfig } from "./content/index.ts";
 import { PageHero } from "./components/PageHero.tsx";
 import { replaceRouteWithHome, returnFromDetail } from "./routeState.ts";
 import { setRouteDocumentTitle } from "./navigation.ts";
@@ -138,6 +138,7 @@ export function decodeRoutePath(value: unknown): string {
 export function preloadRouteContent(path: string): Promise<unknown> {
   const routePath = normalizeRoutePath(path);
   if (!isSiteRouteEnabled(routePath, siteConfig)) return Promise.resolve(null);
+  clearFailedContentRequests();
   if (routePath.startsWith("/post/")) return loadPost(decodeRoutePath(routePath.slice("/post/".length))).catch(() => null);
   if (routePath.startsWith("/poem/")) return loadPoem(decodeRoutePath(routePath.slice("/poem/".length))).catch(() => null);
   if (routePath.startsWith("/music/")) {

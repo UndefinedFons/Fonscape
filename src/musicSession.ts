@@ -1,4 +1,4 @@
-import { acquireAudio, activateAudio, deactivateAudio, releaseAudio } from "./articleAudio.ts";
+import { acquireAudio, activateAudio, deactivateAudio, isActiveAudio, onAudioPreempted, releaseAudio } from "./articleAudio.ts";
 import { parseMetingLibraryUrl } from "./musicSources.ts";
 import { parseMusicLyrics } from "./musicLyrics.ts";
 import type { LyricLine } from "./musicLyrics.ts";
@@ -79,14 +79,20 @@ export function createMusicSession() {
     clearAudio();
     wantsPlayback = autoplay;
     update({ index, time: 0, duration: 0, playing: autoplay && preservePlaying, buffering: autoplay, error: "", lyrics: [], lyricStatus: "loading" });
-    const installAudio = (sourceRefreshes: number) => {
+    const installAudio = (sourceRefreshes: number, shouldPlay: boolean) => {
       const current = acquireAudio({ src: track.src }, "music");
       audio = current;
       current.loop = false;
       current.volume = state.volume;
+      onAudioPreempted(current, () => {
+        if (current !== audio) return;
+        wantsPlayback = false;
+        playbackIntent += 1;
+        update({ playing: false, buffering: false });
+      });
       retrySource = () => {
         if (current !== audio || sourceRefreshes >= 1) return false;
-        const resumePlayback = wantsPlayback;
+        const resumePlayback = wantsPlayback && (isActiveAudio(current) || !current.paused);
         // A media error and the rejected play() promise can describe the same
         // failed source. Detach that source before replacing it so late pause,
         // abort, error, or promise events cannot erase the resume intent or
@@ -97,9 +103,8 @@ export function createMusicSession() {
         releaseAudio(current);
         current.removeAttribute("src");
         current.load();
-        installAudio(sourceRefreshes + 1);
         update({ buffering: resumePlayback, error: "" });
-        if (resumePlayback) void play();
+        installAudio(sourceRefreshes + 1, resumePlayback);
         return true;
       };
       const events: Record<string, () => void> = {
@@ -142,9 +147,9 @@ export function createMusicSession() {
       };
       Object.entries(events).forEach(([name, listener]) => current.addEventListener(name, listener));
       detachAudio = () => Object.entries(events).forEach(([name, listener]) => current.removeEventListener(name, listener));
-      if (autoplay) void play();
+      if (shouldPlay) void play();
     };
-    installAudio(0);
+    installAudio(0, autoplay);
     const controller = new AbortController();
     lyricRequest = controller;
     fetch(track.lyricUrl, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })

@@ -5,6 +5,7 @@ import {
   cachedMyReplies,
   cachedReceivedComments,
   invalidateAccountData,
+  loadMoreMyComments,
   loadMoreMyReplies,
   loadMoreReceivedComments,
   loadMyComments,
@@ -15,6 +16,29 @@ import { groupCommentThreads } from "../src/community/commentUtils.ts";
 import { patchGlobals } from "./helpers/vite-dom.mjs";
 
 const feeds = [
+  {
+    name: "my-comments",
+    path: "/api/me/comments",
+    key: "comments",
+    load: loadMyComments,
+    loadMore: loadMoreMyComments,
+    cached: cachedMyComments,
+    makeItem: (id, createdAt) => ({
+      id,
+      parentId: null,
+      replyTo: null,
+      replyToUser: null,
+      body: id,
+      status: "published",
+      createdAt,
+      updatedAt: createdAt,
+      editedAt: null,
+      canDelete: true,
+      contentType: "post",
+      contentSlug: "site-friends",
+      author: { id: "member-1", nickname: "我自己", role: "member", avatarUrl: null, avatarUpdatedAt: null },
+    }),
+  },
   {
     name: "replies",
     path: "/api/me/replies",
@@ -146,7 +170,7 @@ test("invalidateAccountData prevents late my-comments responses from overwriting
   invalidateAccountData();
   let pending;
   const makeComment = (id, createdAt) => ({
-    ...feeds[1].makeItem(id, createdAt),
+    ...feeds[2].makeItem(id, createdAt),
     unread: undefined,
   });
   const staleItem = makeComment("stale", 1);
@@ -169,8 +193,9 @@ test("invalidateAccountData prevents late my-comments responses from overwriting
     const fresh = await loadMyComments("member-1", true);
     staleDeferred.resolve(Response.json({ comments: [staleItem] }));
     await stalePromise;
-    assert.equal(cachedMyComments("member-1"), fresh);
-    assert.deepEqual(cachedMyComments("member-1").map((item) => item.id), ["fresh"]);
+    const cached = cachedMyComments("member-1");
+    assert.equal(cached, fresh);
+    assert.deepEqual(cached.items.map((item) => item.id), ["fresh"]);
   } finally {
     invalidateAccountData();
     restoreFetch();
@@ -178,9 +203,9 @@ test("invalidateAccountData prevents late my-comments responses from overwriting
 });
 
 test("groupCommentThreads groups thousands of replies in chronological order", () => {
-  const root = { ...feeds[1].makeItem("root", 100), unread: undefined };
+  const root = { ...feeds[2].makeItem("root", 100), unread: undefined };
   const replies = Array.from({ length: 3000 }, (_, index) => ({
-    ...feeds[1].makeItem(`reply-${index}`, 3100 - index),
+    ...feeds[2].makeItem(`reply-${index}`, 3100 - index),
     parentId: "root",
     unread: undefined,
   }));

@@ -12,6 +12,7 @@ import {
   cachedReceivedComments,
   commentLinkProps,
   contentMeta,
+  loadMoreMyComments,
   loadMoreMyReplies,
   loadMoreReceivedComments,
   loadMyComments,
@@ -112,33 +113,18 @@ function usePagedAccountFeed<Item>(
 
 export function MyMessages({ contentLookup, onClose }: AccountFeedProps) {
   const { viewer } = useCommunity() as AuthenticatedCommunityContext;
-  const cached = cachedMyComments(viewer.id);
-  const [state, setState] = useState({ loading: !cached, error: "", comments: cached || [] });
-  const load = useCallback((refresh: boolean) => {
-    let alive = true;
-    loadMyComments(viewer.id, refresh)
-      .then((comments) => {
-        if (alive) setState({ loading: false, error: "", comments });
-      })
-      .catch((error) => {
-        if (!alive) return;
-        setState((current) => current.comments.length
-          ? { ...current, loading: false, error: "" }
-          : { loading: false, error: (error as Error).message, comments: [] });
-      });
-    return () => { alive = false; };
-  }, [viewer.id]);
-  useEffect(() => load(true), [load]);
-  const retry = () => {
-    setState((current) => ({ ...current, loading: true, error: "" }));
-    load(true);
-  };
+  const { state, retry, loadMore } = usePagedAccountFeed(
+    viewer.id,
+    cachedMyComments,
+    loadMyComments,
+    loadMoreMyComments,
+  );
   if (state.loading) return <div className="community-skeleton" aria-label="正在读取我的消息"><i /><i /><i /></div>;
   if (state.error) return <p className="community-inline-error" role="alert">{state.error}<button type="button" onClick={retry}>重试</button></p>;
-  if (!state.comments.length) return <div className="account-empty"><ChatCircleDots size={30} weight="duotone" /><p>还没有发表过评论或回复。</p></div>;
+  if (!state.items.length) return <div className="account-empty"><ChatCircleDots size={30} weight="duotone" /><p>还没有发表过评论或回复。</p></div>;
   return (
     <div className="account-comment-list">
-      {state.comments.map((comment) => {
+      {state.items.map((comment) => {
         const meta = contentMeta(comment, contentLookup);
         const deleted = comment.status === "deleted";
         const isReply = Boolean(comment.parentId);
@@ -171,6 +157,12 @@ export function MyMessages({ contentLookup, onClose }: AccountFeedProps) {
           </a>
         );
       })}
+      {state.loadMoreError && <p className="community-inline-error" role="alert">{state.loadMoreError}</p>}
+      {state.hasMore && (
+        <button className="account-feed-more" type="button" onClick={loadMore} disabled={state.loadingMore}>
+          {state.loadingMore ? "加载中…" : "加载更多"}
+        </button>
+      )}
     </div>
   );
 }
