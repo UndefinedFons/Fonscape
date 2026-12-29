@@ -299,16 +299,45 @@ function MermaidLightbox({ svg, returnFocusRef, onClose }: MermaidLightboxProps)
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
+    let rootInverse: DOMMatrix | null = null;
+    try {
+      const rootCtm = svgEl.getScreenCTM() ?? svgEl.getCTM();
+      if (rootCtm) rootInverse = rootCtm.inverse();
+    } catch {
+      rootInverse = null;
+    }
     for (const child of svgEl.children) {
       if (NON_VISUAL_SVG_TAGS.has(child.localName.toLowerCase())) continue;
       if (typeof (child as SVGGraphicsElement).getBBox !== "function") continue;
+      const graphicsChild = child as SVGGraphicsElement;
       try {
-        const bbox = (child as SVGGraphicsElement).getBBox();
+        const bbox = graphicsChild.getBBox();
         if (Number.isFinite(bbox.x) && Number.isFinite(bbox.y) && bbox.width > 0 && bbox.height > 0) {
-          minX = Math.min(minX, bbox.x);
-          minY = Math.min(minY, bbox.y);
-          maxX = Math.max(maxX, bbox.x + bbox.width);
-          maxY = Math.max(maxY, bbox.y + bbox.height);
+          let rel: DOMMatrix | null = null;
+          if (rootInverse && typeof graphicsChild.getScreenCTM === "function") {
+            try {
+              const childCtm = graphicsChild.getScreenCTM() ?? graphicsChild.getCTM();
+              if (childCtm) rel = rootInverse.multiply(childCtm);
+            } catch {
+              rel = null;
+            }
+          }
+          const corners = [
+            [bbox.x, bbox.y],
+            [bbox.x + bbox.width, bbox.y],
+            [bbox.x, bbox.y + bbox.height],
+            [bbox.x + bbox.width, bbox.y + bbox.height],
+          ];
+          for (const [px, py] of corners) {
+            const tx = rel ? rel.a * px + rel.c * py + rel.e : px;
+            const ty = rel ? rel.b * px + rel.d * py + rel.f : py;
+            if (Number.isFinite(tx) && Number.isFinite(ty)) {
+              minX = Math.min(minX, tx);
+              minY = Math.min(minY, ty);
+              maxX = Math.max(maxX, tx);
+              maxY = Math.max(maxY, ty);
+            }
+          }
         }
       } catch {
         // Ignore non-rendered SVG elements.
