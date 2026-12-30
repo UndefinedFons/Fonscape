@@ -16,9 +16,12 @@ import type { ContentType, ContentSearchEntry } from "../types.ts";
 type SearchScope = "all" | ContentType;
 type SearchIndexState = { entries: readonly ContentSearchEntry[]; loading: boolean; error: string };
 
+const SEARCH_PAGE_SIZE = 50;
+
 export function SearchDialog({ onClose }: { onClose: (callback?: (() => void) | MouseEvent<HTMLButtonElement>) => void }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchScope>("all");
+  const [visibleCount, setVisibleCount] = useState(SEARCH_PAGE_SIZE);
   const navigateToResult = useCallback((event: MouseEvent<HTMLAnchorElement>, href: string) => {
     event.preventDefault();
     onClose(() => go(href));
@@ -41,6 +44,8 @@ export function SearchDialog({ onClose }: { onClose: (callback?: (() => void) | 
   const indexedContent = searchIndex.entries;
   const searchItems = useMemo(() => buildSearchItems(indexedContent), [indexedContent]);
   const results = useMemo(() => filterSearchItems(searchItems, scope, query), [query, scope, searchItems]);
+  const visibleResults = useMemo(() => results.slice(0, visibleCount), [results, visibleCount]);
+  const remainingResults = Math.max(0, results.length - visibleResults.length);
   const scopeOptions = searchScopeOptions({ showPoems, showMusic });
   const activeScopeIndex = Math.max(0, scopeOptions.findIndex(([value]) => value === scope));
   const searchIcons: Record<Exclude<ContentType, "music">, PhosphorIcon> = { post: BookOpenText, poem: Feather };
@@ -52,7 +57,7 @@ export function SearchDialog({ onClose }: { onClose: (callback?: (() => void) | 
           autoFocus
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => { setQuery(e.target.value); setVisibleCount(SEARCH_PAGE_SIZE); }}
           placeholder="搜索内容"
           aria-controls="search-results"
         />
@@ -79,7 +84,7 @@ export function SearchDialog({ onClose }: { onClose: (callback?: (() => void) | 
               key={value}
               className={scope === value ? "active" : ""}
               aria-pressed={scope === value}
-              onClick={() => setScope(value as SearchScope)}
+              onClick={() => { setScope(value as SearchScope); setVisibleCount(SEARCH_PAGE_SIZE); }}
             >
               {label}
             </button>
@@ -100,27 +105,38 @@ export function SearchDialog({ onClose }: { onClose: (callback?: (() => void) | 
             </button>
           </div>
         ) : results.length ? (
-          results.map((item) => {
-            const Icon = item.kind === "music" ? getMusicSectionIcon(item.section || "") : searchIcons[item.kind];
-            return (
-              <a
-                id={`search-result-${item.id}`}
-                className="search-result"
-                key={item.id}
-                href={item.href}
-                onClick={(event) => navigateToResult(event, item.href)}
+          <>
+            {visibleResults.map((item) => {
+              const Icon = item.kind === "music" ? getMusicSectionIcon(item.section || "") : searchIcons[item.kind];
+              return (
+                <a
+                  id={`search-result-${item.id}`}
+                  className="search-result"
+                  key={item.id}
+                  href={item.href}
+                  onClick={(event) => navigateToResult(event, item.href)}
+                >
+                  <span className={`search-result-icon search-result-icon--${item.kind}`}>
+                    <Icon size={20} weight="duotone" />
+                  </span>
+                  <span className="search-result-copy">
+                    <strong>{item.title}</strong>
+                    {item.note && <small>{item.note}</small>}
+                    <small>{[item.type, item.meta, formatContentDate(item.date)].filter(Boolean).join(" · ")}</small>
+                  </span>
+                </a>
+              );
+            })}
+            {remainingResults > 0 && (
+              <button
+                type="button"
+                className="search-load-more"
+                onClick={() => setVisibleCount((count) => count + SEARCH_PAGE_SIZE)}
               >
-                <span className={`search-result-icon search-result-icon--${item.kind}`}>
-                  <Icon size={20} weight="duotone" />
-                </span>
-                <span className="search-result-copy">
-                  <strong>{item.title}</strong>
-                  {item.note && <small>{item.note}</small>}
-                  <small>{[item.type, item.meta, formatContentDate(item.date)].filter(Boolean).join(" · ")}</small>
-                </span>
-              </a>
-            );
-          })
+                显示更多结果（剩余 {remainingResults} 条）
+              </button>
+            )}
+          </>
         ) : (
           <div className="no-results">没有找到相关内容，换个词试试。</div>
         )}

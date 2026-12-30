@@ -1,6 +1,6 @@
 import "../styles/music.css";
 import type { ContentStats, ContentType, OnStatsChange, OnStatsTargets } from "../types.ts";
-import { use, useEffect, useLayoutEffect, useRef } from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useRef, Suspense } from "react";
 import { retryableLazy } from "../components/AppErrorBoundary.tsx";
 import { Disc } from "@phosphor-icons/react/Disc";
 import { MusicStage } from "../components/MusicStage.tsx";
@@ -10,7 +10,7 @@ import { Pagination } from "../components/Pagination.tsx";
 import { CommentsSection } from "../community/CommentsSection.tsx";
 import { loadMusicReview, siteConfig } from "../content/index.ts";
 import { usePagination, useResponsivePageSize } from "../hooks.ts";
-import { useMusicSession } from "../useMusicSession.ts";
+import { useMusicSessionSelector } from "../useMusicSession.ts";
 import { parseMusicContentKey } from "../routes.ts";
 import { setDocumentTitle } from "../navigation.ts";
 import { useProgressiveCollection } from "../useProgressiveCollection.ts";
@@ -20,13 +20,15 @@ import { NotFound } from "./NotFound.tsx";
 const RichArticleContent = retryableLazy(async () => (await import("../RichArticleContent.tsx")).RichArticleContent);
 
 export function MusicPage({ onStatsTargets }: { query: string; stats: ContentStats; onStatsTargets: OnStatsTargets }) {
-  const session = useMusicSession();
-  const playingKey = session.playing && session.entry ? `${session.entry.section}/${session.entry.slug}` : "";
+  const playingKey = useMusicSessionSelector(
+    (state) => state.playing && state.entry ? `${state.entry.section}/${state.entry.slug}` : "",
+  );
   const previousLayout = useRef(new Map<string, { left: number; top: number; width: number; height: number }>());
   const previousPlayingKey = useRef("");
   const previousGridTop = useRef(0);
   const { items, error, retry } = useProgressiveCollection("music");
-  const pagination = usePagination(sortMusicLibrary(items), useResponsivePageSize(16, 8), "music", "music");
+  const sortedItems = useMemo(() => sortMusicLibrary(items), [items]);
+  const pagination = usePagination(sortedItems, useResponsivePageSize(16, 8), "music", "music");
   const layoutKey = pagination.pageItems.map((entry) => `${entry.section}/${entry.slug}`).join("|");
   useEffect(() => { onStatsTargets([]); }, [onStatsTargets]);
   useLayoutEffect(() => {
@@ -95,6 +97,6 @@ export function MusicDetailPage({ path, stats, onView, onStatsTargets, onComment
   if (!review) return <NotFound embedded />;
   return <><MusicStage seed={review} />{review.content.trim() && <article className="article-detail article-detail--music music-listening-note">
     <div className="article-intro-copy"><span className="category">MUSIC NOTE</span>{review.title && <h1>{review.title}</h1>}{review.excerpt && <p className="article-lede">{review.excerpt}</p>}<PostMeta post={review} showTags={false} stats={stats[statsSlug]} /></div>
-    {review.content && <RichArticleContent post={review} />}
+    {review.content && <Suspense fallback={null}><RichArticleContent post={review} /></Suspense>}
   </article>}{siteConfig.showCommunity && <section className="music-comments-panel comments-material-panel material-panel"><CommentsSection targetType="music" slug={`${section}/${review.slug}`} onStatsChange={onCommentStats} /></section>}</>;
 }

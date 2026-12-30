@@ -6,6 +6,7 @@ interface CommentItemProps {
   slug: string;
   onRefresh: (comment?: PublicComment) => void;
   locatedCommentId: string;
+  locationTargetId?: string;
   activeReplyId: string;
   closingReplyId: string;
   replySwitchInProgress: boolean;
@@ -31,7 +32,7 @@ import { ReplyEditor } from "./ReplyEditor.tsx";
 import { readCommentTarget } from "./commentUtils.ts";
 import { invalidateAccountData } from "./accountData.ts";
 
-function CommentItemImpl({ comment, replies, targetType, slug, onRefresh, locatedCommentId, activeReplyId, closingReplyId, replySwitchInProgress, onReplyOpen, onReplyClose, onReplyClosed, friendApplicationEnabled = false, compact = false }: CommentItemProps) {
+function CommentItemImpl({ comment, replies, targetType, slug, onRefresh, locatedCommentId, locationTargetId = "", activeReplyId, closingReplyId, replySwitchInProgress, onReplyOpen, onReplyClose, onReplyClosed, friendApplicationEnabled = false, compact = false }: CommentItemProps) {
   const { viewer, openAccount } = useCommunity();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
@@ -41,16 +42,17 @@ function CommentItemImpl({ comment, replies, targetType, slug, onRefresh, locate
     [comment.body, friendApplicationEnabled],
   );
   const targetedReply = useRef(readCommentTarget()).current;
-  const [repliesExpanded, setRepliesExpanded] = useState(() => replies.some((reply) => reply.id === targetedReply));
+  const hasHiddenLocatedReply = Boolean(locationTargetId && replies.slice(1).some((reply) => reply.id === locationTargetId));
+  const initialExpanded = replies.some((reply) => reply.id === targetedReply) || hasHiddenLocatedReply;
+  const [repliesExpanded, setRepliesExpanded] = useState(initialExpanded);
+  const [repliesMounted, setRepliesMounted] = useState(initialExpanded);
   const replying = activeReplyId === comment.id || closingReplyId === comment.id;
   const replyClosing = closingReplyId === comment.id;
   useEffect(() => {
-    const revealTarget = (event: Event) => {
-      if (replies.some((reply) => reply.id === (event as CustomEvent<{ id?: string }>).detail?.id)) setRepliesExpanded(true);
-    };
-    window.addEventListener("fonscape:locate-comment", revealTarget);
-    return () => window.removeEventListener("fonscape:locate-comment", revealTarget);
-  }, [replies]);
+    if (!hasHiddenLocatedReply) return;
+    setRepliesMounted(true);
+    setRepliesExpanded(true);
+  }, [hasHiddenLocatedReply]);
   const remove = async () => {
     if (!confirmDelete) { setConfirmDelete(true); return; }
     try {
@@ -164,18 +166,23 @@ function CommentItemImpl({ comment, replies, targetType, slug, onRefresh, locate
                 inert={!repliesExpanded}
               >
                 <div>
-                  <ul className="comment-replies">
-                    {replies.slice(1).map((reply) => (
-                      <CommentItem key={reply.id} comment={reply} replies={[]} {...childProps} compact />
-                    ))}
-                  </ul>
+                  {(repliesMounted || repliesExpanded || hasHiddenLocatedReply) && (
+                    <ul className="comment-replies">
+                      {replies.slice(1).map((reply) => (
+                        <CommentItem key={reply.id} comment={reply} replies={[]} {...childProps} compact />
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
               <button
                 type="button"
                 className="comment-replies-toggle"
                 aria-expanded={repliesExpanded}
-                onClick={() => setRepliesExpanded((value) => !value)}
+                onClick={() => {
+                  setRepliesMounted(true);
+                  setRepliesExpanded((value) => !value);
+                }}
               >
                 {repliesExpanded ? (
                   <>
@@ -217,6 +224,8 @@ function commentItemPropsEqual(previous: CommentItemProps, next: CommentItemProp
   const changedIds = new Set([
     previous.locatedCommentId,
     next.locatedCommentId,
+    previous.locationTargetId,
+    next.locationTargetId,
     previous.activeReplyId,
     next.activeReplyId,
     previous.closingReplyId,

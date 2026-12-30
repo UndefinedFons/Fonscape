@@ -141,3 +141,48 @@ test("my-comments paginates across 101 items with stable cursor ordering", async
     await client.close();
   }
 });
+
+test("register and admin setup validate MAX_ACTIVE_SESSIONS before mutating users", async () => {
+  const { client, db } = await migratedDatabase();
+  try {
+    const setupCtx = requestContext({
+      path: ["admin", "setup"],
+      method: "POST",
+      db,
+      body: { token: "boot-token", username: "admin1", nickname: "Admin", password: "StrongPassword123" },
+    });
+    setupCtx.env.ADMIN_BOOTSTRAP_TOKEN = "boot-token";
+    setupCtx.env.MAX_ACTIVE_SESSIONS = "0";
+    const setupRes = await onRequest(setupCtx);
+    assert.equal(setupRes.status, 503);
+    assert.equal((await setupRes.json()).code, "rate_limit_invalid");
+    assert.equal(Number((await client.execute("SELECT COUNT(*) AS count FROM users")).rows[0].count), 0);
+    assert.equal((await client.execute("SELECT admin_initialized_at FROM site_runtime WHERE id = 1")).rows[0].admin_initialized_at, null);
+
+    // Valid setup succeeds atomically with session created in the same batch.
+    const validSetupCtx = requestContext({
+      path: ["admin", "setup"],
+      method: "POST",
+      db,
+      body: { token: "boot-token", username: "admin1", nickname: "Admin", password: "StrongPassword123" },
+    });
+    validSetupCtx.env.ADMIN_BOOTSTRAP_TOKEN = "boot-token";
+    const validSetupRes = await onRequest(validSetupCtx);
+    assert.equal(validSetupRes.status, 201);
+    assert.equal(Number((await client.execute("SELECT COUNT(*) AS count FROM sessions")).rows[0].count), 1);
+
+    const regCtx = requestContext({
+      path: ["auth", "register"],
+      method: "POST",
+      db,
+      body: { username: "member1", nickname: "Member", password: "StrongPassword123" },
+    });
+    regCtx.env.MAX_ACTIVE_SESSIONS = "invalid";
+    const regRes = await onRequest(regCtx);
+    assert.equal(regRes.status, 503);
+    assert.equal((await regRes.json()).code, "rate_limit_invalid");
+    assert.equal(Number((await client.execute("SELECT COUNT(*) AS count FROM users WHERE username = 'member1'")).rows[0].count), 0);
+  } finally {
+    await client.close();
+  }
+});

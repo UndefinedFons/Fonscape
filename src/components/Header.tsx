@@ -221,6 +221,7 @@ export function Header({ route, theme, menuOpen, onMenu, onTheme, onSearch, onSe
     const shellDuration = compactHeader ? 420 : 540;
     const shellEasing = compactHeader ? "cubic-bezier(.22,1,.36,1)" : "cubic-bezier(.45,0,.55,1)";
     const contentOutFrames = [{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(-2px)" }];
+    const shouldTransferFocus = Boolean(headerCenter.contains(document.activeElement));
     if (toCollapsed) {
       flushSync(() => setMorphing("collapsing"));
       const contentAnimations = [];
@@ -241,7 +242,10 @@ export function Header({ route, theme, menuOpen, onMenu, onTheme, onSearch, onSe
           { opacity: .62 },
         ], { duration: shellDuration, easing: shellEasing, fill: "both" }));
         morphTimerRef.current = window.setTimeout(() => {
-          setMorphing("");
+          flushSync(() => setMorphing(""));
+          if (shouldTransferFocus) {
+            headerCenter.querySelector<HTMLButtonElement>(".nav-morph-restore-button")?.focus({ preventScroll: true });
+          }
           requestAnimationFrame(cancelMorphAnimations);
         }, shellDuration + 30);
       }, contentDuration);
@@ -269,7 +273,10 @@ export function Header({ route, theme, menuOpen, onMenu, onTheme, onSearch, onSe
     ));
     morphAnimationRef.current = animations;
     morphTimerRef.current = window.setTimeout(() => {
-      setMorphing("");
+      flushSync(() => setMorphing(""));
+      if (shouldTransferFocus) {
+        headerCenter.querySelector<HTMLButtonElement>(".nav-collapse-button")?.focus({ preventScroll: true });
+      }
       requestAnimationFrame(cancelMorphAnimations);
     }, shellDuration + contentDuration + 30);
   };
@@ -283,7 +290,7 @@ export function Header({ route, theme, menuOpen, onMenu, onTheme, onSearch, onSe
         ref={headerCenterRef}
         className={`header-center material-panel${detailReadingTarget ? " has-article-reading-progress" : ""}${morphing ? ` is-morphing is-${morphing}` : ""}`}
       >
-        <nav ref={navRef} className={menuOpen ? "main-nav is-open" : "main-nav"} aria-label="主导航">
+        <nav ref={navRef} className={menuOpen ? "main-nav is-open" : "main-nav"} aria-label="主导航" aria-hidden={collapsed || undefined} inert={collapsed || undefined}>
           <span
             className={indicator.ready ? "nav-active-indicator is-ready" : "nav-active-indicator"}
             style={{ "--indicator-x": `${indicator.x}px` } as CSSProperties}
@@ -313,7 +320,7 @@ export function Header({ route, theme, menuOpen, onMenu, onTheme, onSearch, onSe
             );
           })}
         </nav>
-        <div className="header-actions">
+        <div className="header-actions" aria-hidden={collapsed || undefined} inert={collapsed || undefined}>
           <button
             className="icon-button"
             onClick={onSearch}

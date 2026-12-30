@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { contentRepositoryConfig } from "../content-repository.config.mjs";
@@ -310,18 +311,26 @@ function homeEntry(type: string, entry: GeneratedEntry, imageCatalog: ImageCatal
   const common = { slug: String(entry.slug), title: String((type === "music" ? entry.sourceTitle : entry.title) || ""), date: String(entry.date || "") };
   const responsiveImages = responsiveImagesFor(entry, "", imageCatalog);
   const withImages = Object.keys(responsiveImages).length ? { responsiveImages } : {};
-  if (type === "post") return {
-    ...common,
-    ...withImages,
-    category: String(entry.category || ""),
-    featured: Boolean(entry.featured),
-    ...(Number.isInteger(entry.featuredOrder) ? { featuredOrder: entry.featuredOrder } : {}),
-    ...(entry.excerpt ? { excerpt: String(entry.excerpt) } : {}),
-    ...(entry.firstParagraph ? { firstParagraph: String(entry.firstParagraph) } : {}),
-    wordCount: Number(entry.wordCount) || 0,
-    ...(entry.image ? { image: String(entry.image) } : {}),
-    ...(entry.cardPosition ? { cardPosition: String(entry.cardPosition) } : {}),
-  };
+  if (type === "post") {
+    const excerpt = entry.excerpt ? String(entry.excerpt) : "";
+    const rawFirstParagraph = !excerpt && entry.firstParagraph ? String(entry.firstParagraph) : "";
+    const firstParagraphChars = Array.from(rawFirstParagraph);
+    const firstParagraph = firstParagraphChars.length > 240
+      ? `${firstParagraphChars.slice(0, 240).join("")}…`
+      : rawFirstParagraph;
+    return {
+      ...common,
+      ...withImages,
+      category: String(entry.category || ""),
+      featured: Boolean(entry.featured),
+      ...(Number.isInteger(entry.featuredOrder) ? { featuredOrder: entry.featuredOrder } : {}),
+      ...(excerpt ? { excerpt } : {}),
+      ...(firstParagraph ? { firstParagraph } : {}),
+      wordCount: Number(entry.wordCount) || 0,
+      ...(entry.image ? { image: String(entry.image) } : {}),
+      ...(entry.cardPosition ? { cardPosition: String(entry.cardPosition) } : {}),
+    };
+  }
   if (type === "poem") return {
     ...common,
     ...withImages,
@@ -411,16 +420,20 @@ export function buildContentDistribution(
         key,
         source: record.source,
         body: `/fonscape/content/bodies/${encodeURIComponent(type)}/${encodePath(record.name)}`,
-        responsiveImages: responsiveImagesFor(record.entry, record.raw, imageCatalog),
+        responsiveImages: responsiveImagesFor(record.entry, "", imageCatalog),
       };
     });
     const pageChunks = chunkValues(metadata, CONTENT_PAGE_CHUNK_SIZE);
     pageChunks.forEach((chunk, index) => addJson(`pages/${encodeURIComponent(type)}/${index}.json`, chunk));
     metadata.forEach((entry, index) => {
       const record = pageOrdered[index];
-      const withRaw = { ...entry, raw: record.raw };
+      const detailEntry = {
+        ...entry,
+        responsiveImages: responsiveImagesFor(record.entry, record.raw, imageCatalog),
+      };
+      const withRaw = { ...detailEntry, raw: record.raw };
       const inlineGzipBytes = gzipSync(`${JSON.stringify(withRaw)}\n`, { level: 9 }).byteLength;
-      addJson(`entries/${encodeURIComponent(type)}/${encodePath(entry.key)}.json`, inlineGzipBytes <= INLINE_ENTRY_RAW_GZIP_LIMIT ? withRaw : entry);
+      addJson(`entries/${encodeURIComponent(type)}/${encodePath(entry.key)}.json`, inlineGzipBytes <= INLINE_ENTRY_RAW_GZIP_LIMIT ? withRaw : detailEntry);
       files.set(`bodies/${encodeURIComponent(type)}/${record.name.replaceAll("\\", "/")}`, record.raw);
     });
     const facets = ordered.map((record) => contentFacet(type, record.entry, pageNumberByKey.get(contentKey(type, record.entry)) ?? 0));
@@ -484,16 +497,53 @@ export async function writeGeneratedContentFiles(files: ReadonlyMap<string, stri
   await writePreparedGeneratedContentFiles(outputs, directory);
 }
 
+async function atomicWriteFile(destination: string, content: string): Promise<void> {
+  await mkdir(dirname(destination), { recursive: true });
+  const tempPath = `${destination}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  try {
+    await writeFile(tempPath, content);
+    await rename(tempPath, destination);
+  } catch (error) {
+    await rm(tempPath, { force: true });
+    throw error;
+  }
+}
+
 async function writePreparedGeneratedContentFiles(
   outputs: readonly PreparedGeneratedContentFile[],
   directory: string,
 ): Promise<void> {
   const outputRoot = resolve(directory);
-  await rm(outputRoot, { recursive: true, force: true });
-  await Promise.all(outputs.map(async ({ destination, content }) => {
-    await mkdir(dirname(destination), { recursive: true });
-    await writeFile(destination, content);
-  }));
+  const parent = dirname(outputRoot);
+  await mkdir(parent, { recursive: true });
+  const nonce = `${process.pid}-${randomBytes(6).toString("hex")}`;
+  const stagingRoot = join(parent, `.content-staging-${nonce}`);
+  const previousRoot = join(parent, `.content-previous-${nonce}`);
+  let movedPrevious = false;
+  try {
+    await mkdir(stagingRoot, { recursive: true });
+    await Promise.all(outputs.map(async ({ path, content }) => {
+      const destination = join(stagingRoot, path);
+      await mkdir(dirname(destination), { recursive: true });
+      await writeFile(destination, content);
+    }));
+    try {
+      await rename(outputRoot, previousRoot);
+      movedPrevious = true;
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code !== "ENOENT") throw error;
+    }
+    try {
+      await rename(stagingRoot, outputRoot);
+    } catch (error) {
+      if (movedPrevious) await rename(previousRoot, outputRoot).catch(() => {});
+      throw error;
+    }
+    if (movedPrevious) await rm(previousRoot, { recursive: true, force: true });
+  } catch (error) {
+    await rm(stagingRoot, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 export async function generateContentArtifacts({
@@ -577,10 +627,9 @@ export async function generateContentArtifacts({
     }
     return;
   }
-  await mkdir(dirname(outputPath), { recursive: true });
   await Promise.all([
-    writeFile(outputPath, renderedTargets),
-    writeFile(metadataOutputPath, renderedMetadata),
+    atomicWriteFile(outputPath, renderedTargets),
+    atomicWriteFile(metadataOutputPath, renderedMetadata),
     writePreparedGeneratedContentFiles(preparedContentFiles, generatedContentRoot),
   ]);
 }

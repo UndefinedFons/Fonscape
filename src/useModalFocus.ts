@@ -25,23 +25,31 @@ function holdInert(element: HTMLElement): () => void {
   };
 }
 
-function focusableWithin(dialog: HTMLElement, firstOnly = false): HTMLElement[] {
-  const result: HTMLElement[] = [];
-  for (const element of dialog.querySelectorAll<HTMLElement>(focusableSelector)) {
-    if (element.tabIndex < 0 || element.matches(":disabled") || element.closest("[hidden], [inert]")) continue;
-    let visible = true;
-    for (let parent: Element | null = element; parent && parent !== dialog; parent = parent.parentElement) {
-      const style = window.getComputedStyle(parent);
-      if (style.display === "none" || style.visibility === "hidden") {
-        visible = false;
-        break;
-      }
-    }
-    if (!visible) continue;
-    result.push(element);
-    if (firstOnly) break;
+function isElementFocusable(element: HTMLElement, dialog: HTMLElement): boolean {
+  if (element.tabIndex < 0 || element.matches(":disabled") || element.closest("[hidden], [inert]")) return false;
+  for (let parent: Element | null = element; parent && parent !== dialog; parent = parent.parentElement) {
+    const style = window.getComputedStyle(parent);
+    if (style.display === "none" || style.visibility === "hidden") return false;
   }
-  return result;
+  return true;
+}
+
+function firstVisibleFocusable(dialog: HTMLElement): HTMLElement | null {
+  const candidates = dialog.querySelectorAll<HTMLElement>(focusableSelector);
+  for (let index = 0; index < candidates.length; index += 1) {
+    const element = candidates[index];
+    if (isElementFocusable(element, dialog)) return element;
+  }
+  return null;
+}
+
+function lastVisibleFocusable(dialog: HTMLElement): HTMLElement | null {
+  const candidates = dialog.querySelectorAll<HTMLElement>(focusableSelector);
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    const element = candidates[index];
+    if (isElementFocusable(element, dialog)) return element;
+  }
+  return null;
 }
 
 export function containModalFocus(dialog: HTMLElement, restoreTarget: HTMLElement | null = null): () => void {
@@ -55,13 +63,12 @@ export function containModalFocus(dialog: HTMLElement, restoreTarget: HTMLElemen
     }
     branch = branch.parentElement;
   }
-  const focusFirst = () => (focusableWithin(dialog, true)[0] || dialog).focus({ preventScroll: true });
+  const focusFirst = () => (firstVisibleFocusable(dialog) || dialog).focus({ preventScroll: true });
   focusFirst();
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== "Tab") return;
-    const focusable = focusableWithin(dialog);
-    const first = focusable[0] || dialog;
-    const last = focusable.at(-1) || dialog;
+    const first = firstVisibleFocusable(dialog) || dialog;
+    const last = lastVisibleFocusable(dialog) || dialog;
     const current = document.activeElement;
     if (!dialog.contains(current) || current === dialog || (event.shiftKey ? current === first : current === last)) {
       event.preventDefault();

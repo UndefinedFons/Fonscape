@@ -240,6 +240,27 @@ export function clearSessionCookie(request: Request): string {
   return sessionCookie("", request, 0);
 }
 
+export async function runReadBatch<Row extends DatabaseRow = DatabaseRow>(
+  db: Database,
+  statements: import("../types.ts").PreparedStatement[],
+): Promise<import("../types.ts").DatabaseResult<Row>[]> {
+  return db.readBatch ? db.readBatch<Row>(statements) : db.batch<Row>(statements);
+}
+
+export async function prepareInitialSession(
+  db: Database,
+  userId: string,
+  request: Request,
+  now = Date.now(),
+): Promise<{ token: string; cookie: string; statement: import("../types.ts").PreparedStatement }> {
+  const token = randomToken();
+  const statement = db.prepare(`INSERT INTO sessions (id_hash, user_id, expires_at, created_at)
+    SELECT ?, ?, ?, ?
+    WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)`)
+    .bind(await sha256(token), userId, now + SESSION_TTL_SECONDS * 1000, now, userId);
+  return { token, cookie: sessionCookie(token, request), statement };
+}
+
 export async function createSession(db: Database, userId: string, request: Request, maximumActiveSessions = 6): Promise<{ token: string; cookie: string }> {
   const token = randomToken();
   const now = Date.now();

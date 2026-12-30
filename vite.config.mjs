@@ -167,8 +167,7 @@ function contentMetadataPlugin() {
     name: "fonscape-content-metadata",
     async handleHotUpdate({ file, modules, server }) {
       if (file.startsWith(`${imageRoot}/`) && /\.(?:avif|jpe?g|png|webp)$/iu.test(file)) {
-        await generateResponsiveImages();
-        await generateContentArtifacts();
+        await regenerate();
         server.ws.send({ type: "full-reload" });
         return [];
       }

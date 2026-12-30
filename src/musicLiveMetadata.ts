@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { createTimeoutSignal } from "./abortSignal.ts";
 import { parseMetingLibraryUrl } from "./musicSources.ts";
 import type { MusicLibraryTarget } from "./musicTypes.ts";
 import type { MusicLiveMetadataField } from "./types.ts";
@@ -125,9 +126,14 @@ export function fetchLiveMusicMetadata(target: MusicLibraryTarget): Promise<Live
       let response: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (attempt > 0) await wait(ADMISSION_RETRY_DELAY_MS);
-        response = await fetch(`/api/music/library/metadata?${query}`, {
-          signal: AbortSignal.timeout(LIVE_METADATA_TIMEOUT_MS),
-        });
+        const timeout = createTimeoutSignal(LIVE_METADATA_TIMEOUT_MS);
+        try {
+          response = await fetch(`/api/music/library/metadata?${query}`, {
+            signal: timeout.signal,
+          });
+        } finally {
+          timeout.cleanup();
+        }
         if (attempt === 0 && (response.status === 503 || response.status === 429)) continue;
         break;
       }

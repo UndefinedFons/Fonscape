@@ -73,5 +73,8 @@ test("Turso D1 adapter exposes expected result shapes and rejects non-prepared s
   assert.equal((await stmt.all()).meta.changes, 2);
   await db.batch([db.prepare("INSERT INTO t VALUES (?)").bind("one")]);
   assert.equal(calls.at(-1).mode, "write");
+  await db.readBatch([db.prepare("SELECT * FROM t")]);
+  assert.equal(calls.at(-1).mode, "read");
   await assert.rejects(db.batch([{}]), /prepared statements/u);
+  await assert.rejects(db.readBatch([{}]), /prepared statements/u);
 });

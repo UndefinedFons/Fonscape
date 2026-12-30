@@ -22,6 +22,7 @@ import { createUpdatePlan } from "./plan.ts";
 import type { UpdatePlan } from "./types.ts";
 import {
   applyPlan,
+  getInProgressUpgrade,
   keepCurrentFiles,
   resolveConflicts,
   rollback,
@@ -69,6 +70,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     return;
   }
   if (!(await exists(join(project, "package.json")))) throw new Error("目标目录不是 Fonscape 项目：缺少 package.json。");
+  const pendingUpgrade = await getInProgressUpgrade(project);
+  if (pendingUpgrade) {
+    throw new Error(
+      `检测到上次升级（${pendingUpgrade.fromVersion} → ${pendingUpgrade.targetVersion}）未完成。`
+      + `请先运行 pnpm fonscape update --rollback ${pendingUpgrade.backup} 恢复后再继续。`,
+    );
+  }
   const repository = options.repository || CANONICAL_REPOSITORY;
   const fromVersion = await resolveInstalledVersion(project, options.from);
   const targetDirectory = options.target_dir ? resolve(options.target_dir) : null;

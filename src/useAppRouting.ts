@@ -141,26 +141,53 @@ export function useAppRouting({ route, routeQuery, setRoute, setRouteQuery, setM
 
   useLayoutEffect(() => {
     const top = pendingScrollRef.current;
+    let cancelled = false;
     let frame = 0;
     let timeout = 0;
     let attempts = 0;
     let observer: ResizeObserver | null = null;
     const minimumAttempts = top > 0 ? 8 : 0;
+    const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+    const onUserScrollKey = (event: KeyboardEvent) => {
+      if (scrollKeys.has(event.key)) cleanup();
+    };
     const cleanup = () => {
-      window.cancelAnimationFrame(frame);
+      if (cancelled) return;
+      cancelled = true;
+      if (frame) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
       window.clearTimeout(timeout);
       observer?.disconnect();
+      observer = null;
+      window.removeEventListener("wheel", cleanup);
+      window.removeEventListener("touchstart", cleanup);
+      window.removeEventListener("keydown", onUserScrollKey);
+    };
+    const scheduleRestore = () => {
+      if (cancelled || frame !== 0) return;
+      frame = window.requestAnimationFrame(restore);
     };
     const restore = () => {
+      frame = 0;
+      if (cancelled) return;
       const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       window.scrollTo({ top: Math.min(top, max), behavior: "instant" });
       attempts += 1;
       if ((top <= max && attempts >= minimumAttempts) || attempts >= 60) cleanup();
-      else frame = window.requestAnimationFrame(restore);
+      else scheduleRestore();
     };
+    if (top > 0) {
+      window.addEventListener("wheel", cleanup, { passive: true, once: true });
+      window.addEventListener("touchstart", cleanup, { passive: true, once: true });
+      window.addEventListener("keydown", onUserScrollKey);
+    }
     frame = window.requestAnimationFrame(() => {
+      frame = 0;
+      if (cancelled) return;
       if (top > 0 && typeof ResizeObserver === "function") {
-        observer = new ResizeObserver(restore);
+        observer = new ResizeObserver(scheduleRestore);
         observer.observe(document.documentElement);
       }
       restore();

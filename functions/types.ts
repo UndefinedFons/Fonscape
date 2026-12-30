@@ -39,6 +39,7 @@ export interface PreparedStatement {
 export interface Database {
   prepare(query: string): PreparedStatement;
   batch<Row extends DatabaseRow = DatabaseRow>(statements: PreparedStatement[]): Promise<DatabaseResult<Row>[]>;
+  readBatch?<Row extends DatabaseRow = DatabaseRow>(statements: PreparedStatement[]): Promise<DatabaseResult<Row>[]>;
 }
 
 export interface AssetsBinding {

@@ -58,4 +58,22 @@ test("invalid range returns 416 cancelling stream and missing Content-Length ret
   });
   assert.equal(full.status, 200);
   assert.equal(full.headers.get("Accept-Ranges"), null);
+
+  let htmlCancelled = false;
+  const htmlFallback = await onRequest({
+    request: new Request("https://example.test/audio/missing.mp3", { headers: { Range: "bytes=0-3" } }),
+    env: {
+      ASSETS: {
+        async fetch() {
+          return new Response(new ReadableStream({
+            start(controller) { controller.enqueue(encoder.encode("<!doctype html>")); controller.close(); },
+            cancel() { htmlCancelled = true; },
+          }), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Content-Length": "15" } });
+        },
+      },
+    },
+  });
+  assert.equal(htmlFallback.status, 404);
+  assert.equal(htmlFallback.headers.get("Cache-Control"), "no-store");
+  assert.equal(htmlCancelled, true);
 });

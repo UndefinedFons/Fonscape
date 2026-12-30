@@ -562,7 +562,7 @@ pnpm fonscape update --rollback .fonscape-update/backups/<备份目录> --force
 
 </details>
 
-数据库迁移按文件名顺序追加。Cloudflare 使用 `pnpm db:migrate:cloudflare`；Vercel + Turso 先运行 `pnpm migrate:turso` 查看计划，确认数据库后再运行 `pnpm migrate:turso --apply`。
+数据库迁移按文件名顺序追加。Cloudflare 使用 `pnpm db:migrate:cloudflare`；Vercel + Turso 先运行 `pnpm migrate:turso` 查看计划，确认数据库后再运行 `pnpm migrate:turso --apply`。Turso 部署如需手动清理过期会话并核对/补建账号计数行，可运行 `pnpm db:reconcile:turso`。
 
 升级完成后，在相同的桌面与手机视口核对站点资料、个人内容、资源、数据库数据和主要页面。目标版本的变化与特殊注意事项以 [GitHub Releases](https://github.com/UndefinedFons/Fonscape/releases) 为准。
 

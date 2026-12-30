@@ -3,8 +3,8 @@ import { ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
 import { ArrowRight } from "@phosphor-icons/react/ArrowRight";
 import { FolderOpen } from "@phosphor-icons/react/FolderOpen";
 import { Hash } from "@phosphor-icons/react/Hash";
-import { use, useEffect, useMemo } from "react";
-import { retryableLazy } from "../components/AppErrorBoundary.tsx";
+import { Suspense, use, useEffect, useMemo } from "react";
+import { retryableLazy, RouteErrorBoundary } from "../components/AppErrorBoundary.tsx";
 import { ArticleMusicPlayer } from "../ArticleMusicPlayer.tsx";
 import { CommentsSection } from "../community/CommentsSection.tsx";
 import { PostMeta } from "../components/Cards.tsx";
@@ -34,10 +34,6 @@ export function ArticlePage({ slug, stats, onView, onOutline, onStatsTargets, on
   if (!post) return <NotFound embedded />;
   const coverMode = post.image && post.coverMode !== "none" ? "wide" : "none";
   const showDetailCover = coverMode !== "none";
-  const seriesPosts = post.series ? use(loadCollectionFacets("post")).filter((item) => item.series === post.series).sort((a, b) => (a.seriesOrder || 0) - (b.seriesOrder || 0) || contentDateTimestamp(a.date) - contentDateTimestamp(b.date)) : [];
-  const seriesIndex = seriesPosts.findIndex((item) => item.key === post.slug);
-  const previousChapter = seriesIndex > 0 ? seriesPosts[seriesIndex - 1] : null;
-  const nextChapter = seriesIndex >= 0 && seriesIndex < seriesPosts.length - 1 ? seriesPosts[seriesIndex + 1] : null;
   return (
     <>
       <article className={`article-detail article-detail--${coverMode}`}>
@@ -87,57 +83,74 @@ export function ArticlePage({ slug, stats, onView, onOutline, onStatsTargets, on
           />
         )}
         {post.series && (
-          <nav className="series-navigation" aria-label={`${post.series}系列章节`}>
-            <header>
-              <FolderOpen size={20} weight="duotone" />
-              <span>
-                <small>SERIES</small>
-                <strong>{post.series}</strong>
-              </span>
-              <em>
-                {seriesIndex + 1} / {seriesPosts.length}
-              </em>
-            </header>
-            <div>
-              {previousChapter ? (
-                <a href={contentRoute("post", previousChapter)}>
-                  <ArrowLeft size={17} />
-                  <span>
-                    <small>上一章</small>
-                    <strong>{previousChapter.title}</strong>
-                  </span>
-                </a>
-              ) : (
-                <span className="is-disabled">
-                  <ArrowLeft size={17} />
-                  <span>
-                    <small>上一章</small>
-                    <strong>这是第一章</strong>
-                  </span>
-                </span>
-              )}
-              {nextChapter ? (
-                <a href={contentRoute("post", nextChapter)}>
-                  <span>
-                    <small>下一章</small>
-                    <strong>{nextChapter.title}</strong>
-                  </span>
-                  <ArrowRight size={17} />
-                </a>
-              ) : (
-                <span className="is-disabled">
-                  <span>
-                    <small>下一章</small>
-                    <strong>已经读到最后</strong>
-                  </span>
-                  <ArrowRight size={17} />
-                </span>
-              )}
-            </div>
-          </nav>
+          <RouteErrorBoundary>
+            <Suspense fallback={null}>
+              <ArticleSeriesNavigation slug={post.slug} series={post.series} />
+            </Suspense>
+          </RouteErrorBoundary>
         )}
       </article>
       <CommentsSection targetType="post" slug={post.slug} onStatsChange={onCommentStats} />
     </>
+  );
+}
+
+function ArticleSeriesNavigation({ slug, series }: { slug: string; series: string }) {
+  const seriesPosts = use(loadCollectionFacets("post"))
+    .filter((item) => item.series === series)
+    .sort((a, b) => (a.seriesOrder || 0) - (b.seriesOrder || 0) || contentDateTimestamp(a.date) - contentDateTimestamp(b.date));
+  const seriesIndex = seriesPosts.findIndex((item) => item.key === slug);
+  if (seriesIndex < 0) return null;
+  const previousChapter = seriesIndex > 0 ? seriesPosts[seriesIndex - 1] : null;
+  const nextChapter = seriesIndex < seriesPosts.length - 1 ? seriesPosts[seriesIndex + 1] : null;
+  return (
+    <nav className="series-navigation" aria-label={`${series}系列章节`}>
+      <header>
+        <FolderOpen size={20} weight="duotone" />
+        <span>
+          <small>SERIES</small>
+          <strong>{series}</strong>
+        </span>
+        <em>
+          {seriesIndex + 1} / {seriesPosts.length}
+        </em>
+      </header>
+      <div>
+        {previousChapter ? (
+          <a href={contentRoute("post", previousChapter)}>
+            <ArrowLeft size={17} />
+            <span>
+              <small>上一章</small>
+              <strong>{previousChapter.title}</strong>
+            </span>
+          </a>
+        ) : (
+          <span className="is-disabled">
+            <ArrowLeft size={17} />
+            <span>
+              <small>上一章</small>
+              <strong>这是第一章</strong>
+            </span>
+          </span>
+        )}
+        {nextChapter ? (
+          <a href={contentRoute("post", nextChapter)}>
+            <span>
+              <small>下一章</small>
+              <strong>{nextChapter.title}</strong>
+            </span>
+            <ArrowRight size={17} />
+          </a>
+        ) : (
+          <span className="is-disabled">
+            <span>
+              <small>下一章</small>
+              <strong>已经读到最后</strong>
+            </span>
+            <ArrowRight size={17} />
+          </span>
+        )}
+      </div>
+    </nav>
   );
 }

@@ -47,6 +47,7 @@
     "db:migrate:cloudflare": "wrangler d1 migrations apply DB --remote",
     "deploy": "pnpm db:migrate:cloudflare && wrangler deploy",
     "migrate:turso": "node scripts/migrate-turso.ts",
+    "db:reconcile:turso": "node scripts/reconcile-turso-counters.ts",
     "fonscape": "node scripts/fonscape-update.ts",
     "check": "pnpm generate && pnpm test:offline && pnpm typecheck && pnpm lint && vite build && pnpm check:performance-budget"
   },

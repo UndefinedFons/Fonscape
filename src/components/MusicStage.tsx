@@ -152,7 +152,7 @@ export function MusicStage({ seed }: { seed: MusicReviewMetadata }) {
       </div>
       {track && (
         <div className={`music-stage-controls${showVolume ? " volume-open" : ""}`}>
-          <div className="music-stage-transport">
+          <div className="music-stage-transport" aria-hidden={compact && showVolume ? true : undefined} inert={compact && showVolume ? true : undefined}>
             <button aria-label="上一首" disabled={state.tracks.length < 2} onClick={musicSession.previousTrack}>
               <SkipBack size={22} weight="fill" />
             </button>
@@ -251,7 +251,7 @@ export function MusicStage({ seed }: { seed: MusicReviewMetadata }) {
                 {state.volume === 0 ? <SpeakerSlash size={22} /> : <SpeakerHigh size={22} />}
               </span>
             </button>
-            <div id="music-volume">
+            <div id="music-volume" aria-hidden={compact && !showVolume ? true : undefined} inert={compact && !showVolume ? true : undefined}>
               <input
                 aria-label="音乐音量"
                 type="range"
@@ -265,7 +265,7 @@ export function MusicStage({ seed }: { seed: MusicReviewMetadata }) {
           </div>
         </div>
       )}
-      {showQueue && track && <MusicQueueDialog state={state} onClose={closeQueue} />}
+      {showQueue && track && <MusicQueueDialog tracks={state.tracks} currentIndex={state.index} onClose={closeQueue} />}
     </section>
   );
 }

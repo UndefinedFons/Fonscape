@@ -51,5 +51,5 @@ export function responsiveImageLqip(source: string | undefined) {
 /** Pick the smallest candidate that covers the intended rendered width. */
 export function responsiveImageUrl<T extends string | undefined>(source: T, intendedWidth: number): string | T {
   const candidates = responsiveImageCandidates(source);
-  return candidates.find(({ width }) => width >= intendedWidth)?.src || candidates.at(-1)?.src || source;
+  return candidates.find(({ width }) => width >= intendedWidth)?.src || candidates[candidates.length - 1]?.src || source;
 }

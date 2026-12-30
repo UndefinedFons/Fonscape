@@ -1,4 +1,4 @@
-import type { Dispatch, PointerEvent, SetStateAction } from "react";
+import type { Dispatch, KeyboardEvent, PointerEvent, SetStateAction } from "react";
 import type { AvatarCrop } from "./api.ts";
 export interface AvatarCropState extends Required<AvatarCrop> {
   file: Blob;
@@ -17,7 +17,7 @@ interface CropGesture {
 import { useEffect, useRef } from "react";
 import { ArrowClockwise } from "@phosphor-icons/react/ArrowClockwise";
 
-export function AvatarCropper({ crop, onChange, onCancel, onApply, busy }: { crop: AvatarCropState; onChange: Dispatch<SetStateAction<AvatarCropState | null>>; onCancel: () => void; onApply: () => void; busy: boolean }) {
+export function AvatarCropper({ crop, onChange, onCancel, onApply, busy, message = "" }: { crop: AvatarCropState; onChange: Dispatch<SetStateAction<AvatarCropState | null>>; onCancel: () => void; onApply: () => void; busy: boolean; message?: string }) {
   const cropGesture = useRef<CropGesture | null>(null);
   const cropCanvas = useRef<HTMLCanvasElement | null>(null);
   const cropUrl = crop?.url;
@@ -104,6 +104,34 @@ export function AvatarCropper({ crop, onChange, onCancel, onApply, busy }: { cro
     }
   };
   const endCropDrag = () => { cropGesture.current = null; };
+  const handleSelectionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const moveStep = event.shiftKey ? 0.08 : 0.02;
+    const resizeStep = event.shiftKey ? 0.08 : 0.03;
+    const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "_"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    onChange((value) => {
+      if (!value) return value;
+      const image = imageBounds(value);
+      const minimum = Math.min(image.width, image.height) * 0.2;
+      const maximum = Math.min(image.width, image.height);
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const delta = event.key === "ArrowLeft" ? -moveStep : moveStep;
+        return { ...value, cropX: Math.min(image.x + image.width - value.cropSize, Math.max(image.x, value.cropX + delta)) };
+      }
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        const delta = event.key === "ArrowUp" ? -moveStep : moveStep;
+        return { ...value, cropY: Math.min(image.y + image.height - value.cropSize, Math.max(image.y, value.cropY + delta)) };
+      }
+      const growing = event.key === "+" || event.key === "=";
+      const nextSize = Math.min(maximum, Math.max(minimum, value.cropSize + (growing ? resizeStep : -resizeStep)));
+      const centerX = value.cropX + value.cropSize / 2;
+      const centerY = value.cropY + value.cropSize / 2;
+      const nextX = Math.min(image.x + image.width - nextSize, Math.max(image.x, centerX - nextSize / 2));
+      const nextY = Math.min(image.y + image.height - nextSize, Math.max(image.y, centerY - nextSize / 2));
+      return { ...value, cropX: nextX, cropY: nextY, cropSize: nextSize };
+    });
+  };
   useEffect(() => {
     window.addEventListener("pointerup", endCropDrag, true);
     window.addEventListener("pointercancel", endCropDrag, true);
@@ -115,7 +143,7 @@ export function AvatarCropper({ crop, onChange, onCancel, onApply, busy }: { cro
     <section className="avatar-crop-panel" aria-label="裁剪和旋转头像">
       <header>
         <strong>裁剪和旋转</strong>
-        <p>拖动方框调整位置，拖动任意角改变裁剪范围。</p>
+        <p>拖动方框或使用方向键调整位置，拖动角标或按 + / - 缩放范围。</p>
       </header>
       <div className="avatar-crop-layout">
         <div
@@ -135,7 +163,9 @@ export function AvatarCropper({ crop, onChange, onCancel, onApply, busy }: { cro
               aspectRatio: "1 / 1",
             }}
             role="group"
-            aria-label="头像裁剪区域"
+            aria-label="头像裁剪区域，支持方向键移动和加减键缩放"
+            tabIndex={0}
+            onKeyDown={handleSelectionKeyDown}
             onPointerDown={startCropDrag}
             onLostPointerCapture={endCropDrag}
           >
@@ -150,6 +180,11 @@ export function AvatarCropper({ crop, onChange, onCancel, onApply, busy }: { cro
           旋转
         </button>
       </div>
+      {message && (
+        <p className="community-form-message" role="alert">
+          {message}
+        </p>
+      )}
       <footer>
         <button type="button" onClick={onCancel} disabled={busy}>
           取消

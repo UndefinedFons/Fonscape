@@ -24,7 +24,7 @@ function CommunityCommentsSection(props: CommentsSectionProps) {
 }
 
 function EnabledCommentsSection({ targetType, slug, onStatsChange }: CommentsSectionProps) {
-  const { state, threads, locatedCommentId, pageTopRef, replyProps, changePage, refreshComments, retry } = useCommentsSection({ targetType, slug, onStatsChange });
+  const { state, threads, locatedCommentId, locationTarget, pageTopRef, replyProps, changePage, refreshComments, retry } = useCommentsSection({ targetType, slug, onStatsChange });
   const initialError = Boolean(state.error && state.comments.length === 0);
   return (
     <section className="comments-section" aria-labelledby={`comments-${targetType}-${slug}`}>
@@ -80,6 +80,7 @@ function EnabledCommentsSection({ targetType, slug, onStatsChange }: CommentsSec
                     slug={slug}
                     onRefresh={refreshComments}
                     locatedCommentId={locatedCommentId}
+                    locationTargetId={locationTarget}
                     {...replyProps}
                   />
                 ))}

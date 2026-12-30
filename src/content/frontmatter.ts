@@ -37,6 +37,8 @@ function parseFrontmatterValue(rawValue: string, path: string, key: string): unk
   return value;
 }
 
+const hasOwn = (object: object, key: string): boolean => Object.prototype.hasOwnProperty.call(object, key);
+
 export function parseMarkdownSource(path: string, source: string) {
   const frontmatter = source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/u);
   if (!frontmatter) throw new Error(`${path} 缺少 Frontmatter。`);
@@ -47,7 +49,7 @@ export function parseMarkdownSource(path: string, source: string) {
     const separator = trimmed.indexOf(":");
     if (separator < 1) throw new Error(`${path} 的 Frontmatter 第 ${index + 2} 行格式无效。`);
     const key = trimmed.slice(0, separator).trim();
-    if (Object.hasOwn(data, key)) throw new Error(`${path} 的 Frontmatter 字段 ${key} 重复。`);
+    if (hasOwn(data, key)) throw new Error(`${path} 的 Frontmatter 字段 ${key} 重复。`);
     data[key] = parseFrontmatterValue(trimmed.slice(separator + 1), path, key);
   });
   return {
@@ -76,7 +78,7 @@ function validateCommonEntry<T extends DatedEntry>(entry: T, path: string): T {
 
 function validateOptionalStrings(data: Record<string, unknown>, fields: string[], path: string): void {
   for (const key of fields) {
-    if (Object.hasOwn(data, key) && typeof data[key] !== "string") {
+    if (hasOwn(data, key) && typeof data[key] !== "string") {
       throw new Error(`${path} 的 Frontmatter ${key} 必须是字符串。`);
     }
   }
@@ -88,7 +90,7 @@ function validateMusicSource(track: unknown, path: string, field: string): void 
   }
   const music = (track) as Record<string, unknown>;
   validateOptionalStrings(music, ["url", "src", "title", "artist", "cover", "id"], `${path} 的 ${field}`);
-  if (Object.hasOwn(music, "autoplay") && typeof music.autoplay !== "boolean") {
+  if (hasOwn(music, "autoplay") && typeof music.autoplay !== "boolean") {
     throw new Error(`${path} 的 ${field}.autoplay 必须是布尔值。`);
   }
   const hasUrl = typeof music.url === "string" && music.url.trim() !== "";
@@ -109,35 +111,35 @@ export function parsePost(path: string, source: string, options: ParserOptions =
   const { data, filename, content } = parseMarkdownSource(path, source);
   const { content: _frontmatterContent, coverPosition: _coverPosition, ...frontmatter } = data;
   validateOptionalStrings(data, ["slug", "excerpt", "image", "cardPosition"], path);
-  if (Object.hasOwn(data, "featured") && typeof data.featured !== "boolean") {
+  if (hasOwn(data, "featured") && typeof data.featured !== "boolean") {
     throw new Error(`${path} 的 Frontmatter featured 必须是布尔值。`);
   }
-  if (Object.hasOwn(data, "outlineNumbering") && typeof data.outlineNumbering !== "boolean") {
+  if (hasOwn(data, "outlineNumbering") && typeof data.outlineNumbering !== "boolean") {
     throw new Error(`${path} 的 Frontmatter outlineNumbering 必须是布尔值。`);
   }
-  if (Object.hasOwn(data, "musicPlacement") && data.musicPlacement !== "inline") {
+  if (hasOwn(data, "musicPlacement") && data.musicPlacement !== "inline") {
     throw new Error(`${path} 的 Frontmatter musicPlacement 必须是 inline。`);
   }
-  if (Object.hasOwn(data, "tags") && (!Array.isArray(data.tags) || !data.tags.every((tag) => typeof tag === "string"))) {
+  if (hasOwn(data, "tags") && (!Array.isArray(data.tags) || !data.tags.every((tag) => typeof tag === "string"))) {
     throw new Error(`${path} 的 Frontmatter tags 必须是字符串数组。`);
   }
-  if (Object.hasOwn(data, "series") && data.series !== null && typeof data.series !== "string") {
+  if (hasOwn(data, "series") && data.series !== null && typeof data.series !== "string") {
     throw new Error(`${path} 的 Frontmatter series 必须是字符串。`);
   }
-  if (Object.hasOwn(data, "coverAlt")) throw new Error(`${path} 的文章封面无需配置 coverAlt，系统会自动生成替代文字。`);
-  if (Object.hasOwn(data, "coverSide")) throw new Error(`${path} 的文章封面不支持 coverSide。`);
-  if (Object.hasOwn(data, "coverMode") && !["wide", "none"].includes(data.coverMode as string)) {
+  if (hasOwn(data, "coverAlt")) throw new Error(`${path} 的文章封面无需配置 coverAlt，系统会自动生成替代文字。`);
+  if (hasOwn(data, "coverSide")) throw new Error(`${path} 的文章封面不支持 coverSide。`);
+  if (hasOwn(data, "coverMode") && !["wide", "none"].includes(data.coverMode as string)) {
     throw new Error(`${path} 的 coverMode 必须是 wide 或 none。`);
   }
-  if (!data.featured && Object.hasOwn(data, "featuredOrder")) throw new Error(`${path} 未置顶，不能配置 featuredOrder。`);
-  if (Object.hasOwn(data, "featuredOrder") && (!Number.isInteger(data.featuredOrder) || (data.featuredOrder as number) < 1)) {
+  if (!data.featured && hasOwn(data, "featuredOrder")) throw new Error(`${path} 未置顶，不能配置 featuredOrder。`);
+  if (hasOwn(data, "featuredOrder") && (!Number.isInteger(data.featuredOrder) || (data.featuredOrder as number) < 1)) {
     throw new Error(`${path} 的 featuredOrder 必须是正整数。`);
   }
-  if (Object.hasOwn(data, "seriesOrder") && (!Number.isInteger(data.seriesOrder) || (data.seriesOrder as number) < 1)) {
+  if (hasOwn(data, "seriesOrder") && (!Number.isInteger(data.seriesOrder) || (data.seriesOrder as number) < 1)) {
     throw new Error(`${path} 的 seriesOrder 必须是正整数。`);
   }
-  if (Object.hasOwn(data, "music")) validateMusicSource(data.music, path, "music");
-  if (Object.hasOwn(data, "musicBlocks")) {
+  if (hasOwn(data, "music")) validateMusicSource(data.music, path, "music");
+  if (hasOwn(data, "musicBlocks")) {
     if (!Array.isArray(data.musicBlocks)) throw new Error(`${path} 的 musicBlocks 必须是数组。`);
     data.musicBlocks.forEach((track, index) => validateMusicSource(track, path, `musicBlocks[${index}]`));
   }
@@ -190,11 +192,11 @@ export function parseMusicReview(path: string, source: string, options: ParserOp
   if (!content && typeof data.excerpt === "string" && data.excerpt.trim()) {
     throw new Error(`${path} 的 excerpt（手记摘要）需要 Markdown 正文。请补充正文，或删除 excerpt。`);
   }
-  if (Object.hasOwn(data, "featured") && typeof data.featured !== "boolean") {
+  if (hasOwn(data, "featured") && typeof data.featured !== "boolean") {
     throw new Error(`${path} 的 Frontmatter featured 必须是布尔值。`);
   }
-  if (!data.featured && Object.hasOwn(data, "featuredOrder")) throw new Error(`${path} 未置顶，不能配置 featuredOrder。`);
-  if (Object.hasOwn(data, "featuredOrder") && (!Number.isInteger(data.featuredOrder) || (data.featuredOrder as number) < 1)) {
+  if (!data.featured && hasOwn(data, "featuredOrder")) throw new Error(`${path} 未置顶，不能配置 featuredOrder。`);
+  if (hasOwn(data, "featuredOrder") && (!Number.isInteger(data.featuredOrder) || (data.featuredOrder as number) < 1)) {
     throw new Error(`${path} 的 featuredOrder 必须是正整数。`);
   }
   if (data.section && !["songs", "albums", "playlists"].includes(data.section as string)) {

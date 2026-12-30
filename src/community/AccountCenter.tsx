@@ -124,7 +124,7 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
   const centerBody = (
     <>
       {crop && (
-        <AvatarCropper crop={crop} onChange={setCrop} onCancel={() => setCrop(null)} onApply={applyCrop} busy={busy} />
+        <AvatarCropper crop={crop} onChange={setCrop} onCancel={() => setCrop(null)} onApply={applyCrop} busy={busy} message={message} />
       )}
       {!crop && (
         <>
@@ -213,28 +213,27 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
                   保存昵称
                 </button>
               </form>
-            ) : titleIndex.loading || (!titleIndex.items && !titleIndex.error) ? (
-              <div className="community-skeleton" role="status" aria-label="正在加载内容标题">
-                <i />
-                <i />
-                <i />
-              </div>
-            ) : titleIndex.error ? (
-              <p className="community-inline-error" role="alert">
-                内容标题暂时无法加载。
-                <button type="button" onClick={() => {
-                  clearFailedContentRequests();
-                  setTitleIndexAttempt((attempt) => attempt + 1);
-                }}>
-                  重试
-                </button>
-              </p>
-            ) : tab === "comments" ? (
-              <MyMessages contentLookup={contentLookup} onClose={onClose} />
-            ) : tab === "received" ? (
-              <ReceivedComments contentLookup={contentLookup} onClose={onClose} />
             ) : (
-              <MyReplies contentLookup={contentLookup} onClose={onClose} />
+              <>
+                {titleIndex.error && (
+                  <p className="community-inline-error" role="status">
+                    内容标题暂时无法加载，已先显示基础标题。
+                    <button type="button" onClick={() => {
+                      clearFailedContentRequests();
+                      setTitleIndexAttempt((attempt) => attempt + 1);
+                    }}>
+                      重试
+                    </button>
+                  </p>
+                )}
+                {tab === "comments" ? (
+                  <MyMessages contentLookup={contentLookup} onClose={onClose} />
+                ) : tab === "received" ? (
+                  <ReceivedComments contentLookup={contentLookup} onClose={onClose} />
+                ) : (
+                  <MyReplies contentLookup={contentLookup} onClose={onClose} />
+                )}
+              </>
             )}
           </div>
           <footer className="account-center-actions">

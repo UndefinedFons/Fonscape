@@ -81,6 +81,14 @@ export interface BackupMetadata {
   entries: BackupEntry[];
 }
 
+export interface InProgressUpgrade {
+  schemaVersion: 1;
+  backup: string;
+  fromVersion: string;
+  targetVersion: string;
+  startedAt: string;
+}
+
 export interface ConflictReference {
   path: string;
   reason: string;

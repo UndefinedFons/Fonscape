@@ -1,12 +1,12 @@
 import "../styles/music-queue.css";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MusicNotes } from "@phosphor-icons/react/MusicNotes";
 import { X } from "@phosphor-icons/react/X";
 import { musicSession } from "../musicSession.ts";
 import { useModalFocus } from "../useModalFocus.ts";
 import { lockPageScroll } from "../lockPageScroll.ts";
-import type { MusicSessionState } from "../musicSession.ts";
+import type { MusicLibraryTrack } from "../musicTypes.ts";
 
 interface ScrollbarGeometry {
   maxScroll: number;
@@ -21,7 +21,7 @@ interface PointerDrag {
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function MusicQueueDialog({ state, onClose }: { state: MusicSessionState; onClose: () => void }) {
+export const MusicQueueDialog = memo(function MusicQueueDialog({ tracks, currentIndex, onClose }: { tracks: readonly MusicLibraryTrack[]; currentIndex: number; onClose: () => void }) {
   const dialog = useRef<HTMLElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const scrollbar = useRef<HTMLDivElement>(null);
@@ -101,7 +101,7 @@ export function MusicQueueDialog({ state, onClose }: { state: MusicSessionState;
       frame.current = null;
       drag.current = null;
     };
-  }, [scheduleScrollbarUpdate, state.tracks]);
+  }, [scheduleScrollbarUpdate, tracks]);
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
@@ -174,10 +174,10 @@ export function MusicQueueDialog({ state, onClose }: { state: MusicSessionState;
 
   return createPortal(<div className={`dialog-backdrop music-queue-backdrop${closing ? " is-closing" : ""}`} onMouseDown={(event) => event.target === event.currentTarget && close()}>
     <section ref={dialog} tabIndex={-1} className="music-queue-dialog search-dialog" id="music-stage-queue" role="dialog" aria-modal="true" aria-labelledby="music-queue-title">
-      <header><div><span className="eyebrow">TRACK LIST</span><h2 id="music-queue-title">选择曲目 <small>{state.tracks.length}</small></h2></div><button aria-label="关闭曲目列表" onClick={close}><X size={21} /></button></header>
+      <header><div><span className="eyebrow">TRACK LIST</span><h2 id="music-queue-title">选择曲目 <small>{tracks.length}</small></h2></div><button aria-label="关闭曲目列表" onClick={close}><X size={21} /></button></header>
       <div className="music-queue-scroll-shell">
         <ol ref={list} className="music-track-list" id="music-track-list" aria-label="播放队列" onScroll={scheduleScrollbarUpdate}>
-          {state.tracks.map((item, index) => <li key={`${item.source}-${item.id}-${index}`}><button aria-current={index === state.index ? "true" : undefined} onClick={() => { musicSession.selectTrack(index); close(); }}><span className="music-track-number">{String(index + 1).padStart(2, "0")}</span><span><strong>{item.title}</strong><small>{item.artist}</small></span>{index === state.index && <MusicNotes size={18} />}</button></li>)}
+          {tracks.map((item, index) => <li key={`${item.source}-${item.id}-${index}`}><button aria-current={index === currentIndex ? "true" : undefined} onClick={() => { musicSession.selectTrack(index); close(); }}><span className="music-track-number">{String(index + 1).padStart(2, "0")}</span><span><strong>{item.title}</strong><small>{item.artist}</small></span>{index === currentIndex && <MusicNotes size={18} />}</button></li>)}
         </ol>
         <div
           ref={scrollbar}
@@ -204,4 +204,4 @@ export function MusicQueueDialog({ state, onClose }: { state: MusicSessionState;
       </div>
     </section>
   </div>, document.body);
-}
+});

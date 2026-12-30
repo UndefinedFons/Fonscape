@@ -1,4 +1,5 @@
 import { acquireAudio, activateAudio, deactivateAudio, isActiveAudio, onAudioPreempted, releaseAudio } from "./articleAudio.ts";
+import { createTimeoutSignal } from "./abortSignal.ts";
 import { parseMetingLibraryUrl } from "./musicSources.ts";
 import { parseMusicLyrics } from "./musicLyrics.ts";
 import type { LyricLine } from "./musicLyrics.ts";
@@ -152,7 +153,8 @@ export function createMusicSession() {
     installAudio(0, autoplay);
     const controller = new AbortController();
     lyricRequest = controller;
-    fetch(track.lyricUrl, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
+    const lyricTimeout = createTimeoutSignal(15000, controller.signal);
+    fetch(track.lyricUrl, { signal: lyricTimeout.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("lyrics unavailable");
         const result = await response.json() as { lyric: string; translation: string };
@@ -160,6 +162,8 @@ export function createMusicSession() {
         update({ lyrics: parseMusicLyrics(result.lyric || "", result.translation || ""), lyricStatus: "ready" });
       }).catch(() => {
         if (!controller.signal.aborted && state.tracks[index] === track) update({ lyricStatus: "error" });
+      }).finally(() => {
+        lyricTimeout.cleanup();
       });
   };
   const randomDifferentTrackIndex = (): number => {
@@ -200,13 +204,18 @@ export function createMusicSession() {
     });
     const fetchLibraryOnce = async (): Promise<{ response: Response; result: MusicLibraryResult & { error?: string }; parseFailed: boolean }> => {
       const query = new URLSearchParams({ source: target.source, type: target.type, id: target.id });
-      const response = await fetch(`/api/music/library?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]) });
-      // Consume body text before parsing JSON so mid-stream transport failures retry.
-      const text = await response.text();
+      const timeout = createTimeoutSignal(20000, controller.signal);
       try {
-        return { response, result: JSON.parse(text) as MusicLibraryResult & { error?: string }, parseFailed: false };
-      } catch {
-        return { response, result: { tracks: [], truncated: false }, parseFailed: true };
+        const response = await fetch(`/api/music/library?${query}`, { signal: timeout.signal });
+        // Consume body text before parsing JSON so mid-stream transport failures retry.
+        const text = await response.text();
+        try {
+          return { response, result: JSON.parse(text) as MusicLibraryResult & { error?: string }, parseFailed: false };
+        } catch {
+          return { response, result: { tracks: [], truncated: false }, parseFailed: true };
+        }
+      } finally {
+        timeout.cleanup();
       }
     };
     try {

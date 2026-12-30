@@ -52,7 +52,7 @@ export function DialogFrame({ kind, open, onClose, label, children }: {
       if (open) afterClose.current = null;
       return undefined;
     }
-    const delay = kind === "account" && prefersReducedMotion() ? 0 : DIALOG_CLOSE_DELAYS[kind];
+    const delay = prefersReducedMotion() ? 0 : DIALOG_CLOSE_DELAYS[kind];
     closeTimer.current = window.setTimeout(() => {
       setClosing(false);
       setLoadingShown(false);

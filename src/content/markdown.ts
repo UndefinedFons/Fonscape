@@ -19,13 +19,19 @@ export function markdownToPlainText(markdown: string): string {
     .trim();
 }
 
+const MAX_FIRST_PARAGRAPH_CHARS = 280;
+
 export function getFirstParagraph(markdown: string): string {
   const blocks = markdown.split(/\n\s*\n/);
   for (const block of blocks) {
     const trimmed = block.trim();
     if (!trimmed || /^(?:```|~~~|!\[|\||#{1,6}\s|>)/.test(trimmed)) continue;
     const plainText = markdownToPlainText(trimmed);
-    if (plainText) return plainText;
+    if (!plainText) continue;
+    const chars = Array.from(plainText);
+    return chars.length > MAX_FIRST_PARAGRAPH_CHARS
+      ? `${chars.slice(0, MAX_FIRST_PARAGRAPH_CHARS).join("")}…`
+      : plainText;
   }
   return "";
 }

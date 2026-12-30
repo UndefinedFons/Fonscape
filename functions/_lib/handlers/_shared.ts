@@ -1,4 +1,4 @@
-import { ApiError, publicUser } from "../community.ts";
+import { ApiError, publicUser, runReadBatch } from "../community.ts";
 
 import type { Database, DatabaseRow, RequestContext, UserRow } from "../../types.ts";
 
@@ -23,7 +23,7 @@ export async function userById(db: Database, userId: string): Promise<UserRow | 
 export async function publicSessionUser(db: Database, user: UserRow) {
   const notificationsSeenAt = Number(user.notifications_seen_at || user.created_at || 0);
   const adminCommentsSeenAt = Number(user.admin_comments_seen_at || user.created_at || 0);
-  const [unreadReplies, unreadAdminComments] = await db.batch<DatabaseRow & { count: number }>([
+  const [unreadReplies, unreadAdminComments] = await runReadBatch<DatabaseRow & { count: number }>(db, [
     db.prepare(`SELECT COUNT(*) AS count FROM comments c
       WHERE c.reply_to_user_id = ? AND c.user_id != ? AND c.status = 'published' AND c.created_at > ?
         AND (c.parent_id IS NULL OR EXISTS (

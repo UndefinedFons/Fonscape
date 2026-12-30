@@ -81,6 +81,14 @@ export async function onRequest(context: AudioRequestContext): Promise<Response>
   const requestedRange = context.request.headers.get("Range");
   const assetResponse = await context.env.ASSETS.fetch(context.request);
   if (!assetResponse.ok) return assetResponse;
+  const contentType = assetResponse.headers.get("Content-Type") || "";
+  if (/\b(?:text\/html|application\/xhtml\+xml)\b/iu.test(contentType)) {
+    await assetResponse.body?.cancel?.();
+    return new Response("Not Found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
 
   const headers = audioHeaders(assetResponse.headers);
   if (context.request.method === "HEAD" || !requestedRange) {
