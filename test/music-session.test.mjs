@@ -500,3 +500,83 @@ test("MusicRecord keeps exactly one artwork img across play, next, pause, and re
     dom.window.close();
   }
 });
+
+test("useMusicLiveMetadata keeps no-store snapshot across re-renders and clears on unmount", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "http://127.0.0.1/" });
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    fetch: globalThis.fetch,
+    actEnv: globalThis.IS_REACT_ACT_ENVIRONMENT,
+  };
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+  let fetchCalls = 0;
+  let resolveDeferred = null;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      return new Response(JSON.stringify({
+        sourceTitle: "Live Title",
+        sourceMeta: "Live Creator",
+        image: "https://example.test/live.jpg",
+      }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+    return new Promise((resolve) => { resolveDeferred = resolve; });
+  };
+
+  try {
+    const React = await import("react");
+    const { act } = React;
+    const { createRoot } = await import("react-dom/client");
+    const { resetMusicLiveMetadataCache, useMusicLiveMetadata } = await import("../src/musicLiveMetadata.ts");
+    resetMusicLiveMetadataCache();
+
+    const entry = {
+      url: "https://music.163.com/playlist?id=99887766",
+      sourceTitle: "Build Title",
+      sourceMeta: "Build Creator",
+      image: "https://example.test/build.jpg",
+      liveMetadata: ["sourceTitle", "sourceMeta", "image"],
+    };
+    const Probe = ({ tick }) => {
+      const live = useMusicLiveMetadata(entry);
+      return React.createElement("div", { "data-tick": tick, "data-image": live.image }, live.sourceTitle);
+    };
+
+    const container = dom.window.document.getElementById("root");
+    let root = createRoot(container);
+    await act(async () => { root.render(React.createElement(Probe, { tick: 0 })); });
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(container.textContent, "Live Title");
+    assert.equal(container.firstElementChild?.getAttribute("data-image"), "https://example.test/live.jpg");
+    assert.equal(fetchCalls, 1);
+
+    // Ordinary parent re-render must not unsubscribe/clear storeValues or refetch.
+    await act(async () => { root.render(React.createElement(Probe, { tick: 1 })); });
+    assert.equal(container.textContent, "Live Title");
+    assert.equal(container.firstElementChild?.getAttribute("data-image"), "https://example.test/live.jpg");
+    assert.equal(fetchCalls, 1);
+
+    // Real unmount still clears the expired/no-store snapshot before the next mount.
+    await act(async () => { root.unmount(); });
+    root = createRoot(container);
+    await act(async () => { root.render(React.createElement(Probe, { tick: 2 })); });
+    assert.equal(container.textContent, "Build Title");
+    assert.equal(container.firstElementChild?.getAttribute("data-image"), "https://example.test/build.jpg");
+    assert.equal(fetchCalls, 2);
+
+    resolveDeferred?.(new Response(null, { status: 204 }));
+    await act(async () => { root.unmount(); });
+    resetMusicLiveMetadataCache();
+  } finally {
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.fetch = prev.fetch;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prev.actEnv;
+    dom.window.close();
+  }
+});
