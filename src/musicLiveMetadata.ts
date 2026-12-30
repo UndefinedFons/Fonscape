@@ -123,23 +123,31 @@ export function fetchLiveMusicMetadata(target: MusicLibraryTarget): Promise<Live
   const request = runWithConcurrency(async () => {
     if (generation !== cacheGeneration) return null;
     try {
-      let response: Response | null = null;
+      let data: Partial<LiveMusicMetadataPayload> | null = null;
+      let headers: Headers | null = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (attempt > 0) await wait(ADMISSION_RETRY_DELAY_MS);
         const timeout = createTimeoutSignal(LIVE_METADATA_TIMEOUT_MS);
         try {
-          response = await fetch(`/api/music/library/metadata?${query}`, {
+          const response = await fetch(`/api/music/library/metadata?${query}`, {
             signal: timeout.signal,
           });
+          if (attempt === 0 && (response.status === 503 || response.status === 429)) {
+            await response.body?.cancel?.().catch(() => {});
+            continue;
+          }
+          if (!response.ok) {
+            await response.body?.cancel?.().catch(() => {});
+            return null;
+          }
+          headers = response.headers;
+          data = await response.json() as Partial<LiveMusicMetadataPayload> | null;
+          break;
         } finally {
           timeout.cleanup();
         }
-        if (attempt === 0 && (response.status === 503 || response.status === 429)) continue;
-        break;
       }
-      if (!response || !response.ok) return null;
-      const data = await response.json() as Partial<LiveMusicMetadataPayload> | null;
-      if (!data || typeof data !== "object") return null;
+      if (!data || typeof data !== "object" || !headers) return null;
       const value: LiveMusicMetadataPayload = {
         sourceTitle: typeof data.sourceTitle === "string" ? data.sourceTitle.trim() : "",
         sourceMeta: typeof data.sourceMeta === "string" ? data.sourceMeta.trim() : "",
@@ -148,7 +156,7 @@ export function fetchLiveMusicMetadata(target: MusicLibraryTarget): Promise<Live
       if (!value.sourceTitle && !value.sourceMeta && !value.image) return null;
       if (generation === cacheGeneration) {
         storeValues.set(key, value);
-        const ttlMs = parseFreshTtlMs(response.headers);
+        const ttlMs = parseFreshTtlMs(headers);
         if (ttlMs > 0) {
           metadataCache.set(key, { expiresAt: Date.now() + ttlMs, value });
         } else {
