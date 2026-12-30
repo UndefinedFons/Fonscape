@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { createTimeoutSignal } from "./abortSignal.ts";
 import { parseMetingLibraryUrl } from "./musicSources.ts";
 import type { MusicLibraryTarget } from "./musicTypes.ts";
@@ -196,6 +196,8 @@ export function resetMusicLiveMetadataCache(): void {
   listenersByKey.forEach((listeners) => listeners.forEach((notify) => notify()));
 }
 
+const getServerSnapshot = () => null;
+
 export function useMusicLiveMetadata(entry: LiveMetadataEntry): { sourceTitle: string; sourceMeta?: string; image?: string } {
   const fields = entry.liveMetadata;
   const target = fields?.length ? parseMetingLibraryUrl(entry.url) : null;
@@ -205,16 +207,18 @@ export function useMusicLiveMetadata(entry: LiveMetadataEntry): { sourceTitle: s
   const playlistType = playlistTarget?.type;
   const playlistId = playlistTarget?.id;
 
-  const activeLive = useSyncExternalStore(
-    (onStoreChange) => subscribeKey(key, onStoreChange),
-    () => {
-      if (!key) return null;
-      const cached = readCachedMetadata(key);
-      if (cached) return cached;
-      return listenersByKey.has(key) ? (storeValues.get(key) || null) : null;
-    },
-    () => null,
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => subscribeKey(key, onStoreChange),
+    [key],
   );
+  const getSnapshot = useCallback(() => {
+    if (!key) return null;
+    const cached = readCachedMetadata(key);
+    if (cached) return cached;
+    return listenersByKey.has(key) ? (storeValues.get(key) || null) : null;
+  }, [key]);
+
+  const activeLive = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   useEffect(() => {
     if (!playlistSource || !playlistType || !playlistId || !key) return undefined;
