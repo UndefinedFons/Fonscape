@@ -33,7 +33,70 @@ import {
 } from "./paths.ts";
 import { normalizeVersion } from "./versions.ts";
 import { errorCode, errorMessage, isRecord } from "./guards.ts";
-import type { BackupEntry, BackupMetadata, UpdatePlan } from "./types.ts";
+import type { BackupEntry, BackupMetadata, InProgressUpgrade, UpdatePlan } from "./types.ts";
+
+const IN_PROGRESS_FILE = "in-progress.json";
+const LOCK_FILE = "update.lock";
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return errorCode(error) !== "ESRCH";
+  }
+}
+
+async function readInProgress(project: string): Promise<InProgressUpgrade | null> {
+  await assertNoSymlink(project, "项目根目录");
+  await assertNoSymlink(join(project, UPDATE_DIRECTORY), "升级状态目录");
+  const path = join(project, UPDATE_DIRECTORY, IN_PROGRESS_FILE);
+  await assertNoManagedSymlink(project, `${UPDATE_DIRECTORY}/${IN_PROGRESS_FILE}`);
+  const raw = await readOptional(path);
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.toString("utf8"));
+  } catch (error) {
+    throw new Error(`升级状态记录 ${UPDATE_DIRECTORY}/${IN_PROGRESS_FILE} 已损坏：${errorMessage(error)}`, { cause: error });
+  }
+  if (
+    !isRecord(parsed)
+    || parsed.schemaVersion !== 1
+    || typeof parsed.backup !== "string"
+    || typeof parsed.fromVersion !== "string"
+    || typeof parsed.targetVersion !== "string"
+    || typeof parsed.startedAt !== "string"
+  ) {
+    throw new Error(`升级状态记录 ${UPDATE_DIRECTORY}/${IN_PROGRESS_FILE} 格式无效。`);
+  }
+  return {
+    schemaVersion: 1,
+    backup: safeRelativePath(parsed.backup),
+    fromVersion: normalizeVersion(parsed.fromVersion, "中断升级来源版本"),
+    targetVersion: normalizeVersion(parsed.targetVersion, "中断升级目标版本"),
+    startedAt: parsed.startedAt,
+  };
+}
+
+async function clearInProgress(project: string): Promise<void> {
+  await assertNoManagedSymlink(project, `${UPDATE_DIRECTORY}/${IN_PROGRESS_FILE}`);
+  await rm(join(project, UPDATE_DIRECTORY, IN_PROGRESS_FILE), { force: true });
+}
+
+export async function assertNoInProgressUpgrade(project: string): Promise<void> {
+  const pending = await readInProgress(project);
+  if (!pending) return;
+  throw new Error(
+    `检测到上次升级（${pending.fromVersion} → ${pending.targetVersion}）未完成。`
+    + `请先运行 pnpm fonscape update --rollback ${pending.backup} 恢复后再继续。`,
+  );
+}
+
+export async function getInProgressUpgrade(project: string): Promise<InProgressUpgrade | null> {
+  return readInProgress(project);
+}
 
 export async function atomicWrite(path: string, content: Buffer, mode = 0o644): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -74,17 +137,47 @@ async function ensureStateSubdirectory(project: string, name: string): Promise<s
   return ensureDirectory(join(state, name), `升级状态目录/${name}`);
 }
 
-export async function withUpdateLock<T>(project: string, operation: () => Promise<T>): Promise<T> {
+export async function withUpdateLock<T>(
+  project: string,
+  operation: () => Promise<T>,
+  options: { allowStaleRecovery?: boolean } = {},
+): Promise<T> {
   const state = await ensureUpdateState(project);
-  const lockPath = join(state, "update.lock");
+  const lockPath = join(state, LOCK_FILE);
+  const acquire = async () => open(lockPath, "wx");
   let lock;
   try {
-    lock = await open(lockPath, "wx");
+    lock = await acquire();
   } catch (error) {
-    if (errorCode(error) === "EEXIST") throw new Error("另一个 Fonscape 升级进程正在运行；请勿同时升级同一站点。");
-    throw error;
+    if (errorCode(error) === "EEXIST") {
+      if (options.allowStaleRecovery) {
+        const raw = await readOptional(lockPath);
+        let stale = false;
+        if (raw !== null) {
+          try {
+            const parsed: unknown = JSON.parse(raw.toString("utf8"));
+            if (isRecord(parsed) && typeof parsed.pid === "number" && !isProcessAlive(parsed.pid)) {
+              stale = true;
+            }
+          } catch {
+            // An unparseable lock file is not safe to remove automatically.
+          }
+        }
+        if (stale) {
+          await rm(lockPath, { force: true });
+          lock = await acquire();
+        } else {
+          throw new Error("另一个 Fonscape 升级进程正在运行；请勿同时升级同一站点。");
+        }
+      } else {
+        throw new Error("另一个 Fonscape 升级进程正在运行；请勿同时升级同一站点。");
+      }
+    } else {
+      throw error;
+    }
   }
   try {
+    await lock.writeFile(`${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`);
     return await operation();
   } finally {
     try {
@@ -281,7 +374,9 @@ export async function createBackup(project: string, plan: UpdatePlan): Promise<s
 
 export async function applyPlan(project: string, plan: UpdatePlan): Promise<string> {
   return withUpdateLock(project, async () => {
+    await assertNoInProgressUpgrade(project);
     let backup: string | undefined;
+    let journalWritten = false;
     try {
       await assertNoManagedSymlink(project, VERSION_FILE);
       for (const item of plan.actions) {
@@ -292,6 +387,16 @@ export async function applyPlan(project: string, plan: UpdatePlan): Promise<stri
         if (hash(current) !== item.expectedLocalHash) throw new Error(`生成计划后文件发生变化，已停止：${item.path}`);
       }
       backup = await createBackup(project, plan);
+      const journal: InProgressUpgrade = {
+        schemaVersion: 1,
+        backup: relative(project, backup).replaceAll("\\", "/"),
+        fromVersion: plan.fromVersion,
+        targetVersion: plan.targetVersion,
+        startedAt: new Date().toISOString(),
+      };
+      await assertNoManagedSymlink(project, `${UPDATE_DIRECTORY}/${IN_PROGRESS_FILE}`);
+      await atomicWrite(join(project, UPDATE_DIRECTORY, IN_PROGRESS_FILE), Buffer.from(`${JSON.stringify(journal, null, 2)}\n`));
+      journalWritten = true;
       for (const item of plan.actions.sort((a, b) => a.path.localeCompare(b.path))) {
         const destination = absoluteManagedPath(project, item.path);
         await assertNoManagedSymlink(project, item.path);
@@ -299,10 +404,12 @@ export async function applyPlan(project: string, plan: UpdatePlan): Promise<stri
         else await atomicWrite(destination, item.content, item.mode);
       }
       await atomicWrite(join(project, VERSION_FILE), Buffer.from(`${plan.targetVersion}\n`));
+      await clearInProgress(project);
     } catch (error) {
       if (backup) {
         try {
           await rollbackUnlocked(project, backup);
+          if (journalWritten) await clearInProgress(project);
         } catch (rollbackError) {
           throw new Error(`升级写入失败，自动回滚也失败：${errorMessage(rollbackError)}`, { cause: error });
         }
@@ -442,6 +549,8 @@ async function rollbackUnlocked(project: string, backupArgument: string): Promis
 async function findPostUpgradeModifications(
   project: string,
   metadata: BackupMetadata,
+  filesRoot?: string,
+  allowInterruptedState = false,
 ): Promise<{ modifiedPaths: string[]; unverifiablePaths: string[] }> {
   const modified: string[] = [];
   const unverifiable: string[] = [];
@@ -452,13 +561,17 @@ async function findPostUpgradeModifications(
       continue;
     }
     const current = await readOptional(absoluteManagedPath(project, entry.path));
-    if (hash(current) !== entry.afterHash) {
-      modified.push(entry.path);
-      continue;
+    const currentHash = hash(current);
+    const matchesAfter = currentHash === entry.afterHash
+      && (entry.afterMode === undefined || entry.afterMode === null || current === null || await modeFor(project, entry.path) === entry.afterMode);
+    if (matchesAfter) continue;
+    if (allowInterruptedState && filesRoot) {
+      const before = entry.present ? await readOptional(absoluteManagedPath(filesRoot, entry.path)) : null;
+      const matchesBefore = currentHash === hash(before)
+        && (!entry.present || current === null || await modeFor(project, entry.path) === entry.mode);
+      if (matchesBefore) continue;
     }
-    if (entry.afterMode !== undefined && entry.afterMode !== null && current !== null) {
-      if (await modeFor(project, entry.path) !== entry.afterMode) modified.push(entry.path);
-    }
+    modified.push(entry.path);
   }
   return {
     modifiedPaths: modified.sort((a, b) => a.localeCompare(b)),
@@ -498,14 +611,31 @@ export async function rollback(
   backupArgument: string,
   options: { force?: boolean } = {},
 ): Promise<{ safetyBackup: string | null }> {
+  const pendingBeforeLock = await readInProgress(project).catch(() => null);
   return withUpdateLock(project, async () => {
-    const { backup, metadata } = await readBackup(project, backupArgument);
+    const { backup, metadata, filesRoot } = await readBackup(project, backupArgument);
+    const pending = await readInProgress(project);
+    const normalizedBackup = relative(project, backup).replaceAll("\\", "/");
+    const recoveringInterrupted = pending !== null
+      && pending.backup === normalizedBackup
+      && pending.fromVersion === metadata.fromVersion
+      && pending.targetVersion === metadata.targetVersion;
     const currentVersionRaw = await readOptional(join(project, VERSION_FILE));
     const currentVersion = currentVersionRaw === null ? null : normalizeVersion(currentVersionRaw.toString("utf8"), "当前站点版本");
-    if (currentVersion !== metadata.targetVersion) {
+    if (!recoveringInterrupted && currentVersion !== metadata.targetVersion) {
       throw new Error(`当前安装版本（${currentVersion ?? "未知"}）与备份目标版本（${metadata.targetVersion}）不一致，已阻止跨版本回滚。请先回滚最近的升级备份。`);
     }
-    const { modifiedPaths, unverifiablePaths } = await findPostUpgradeModifications(project, metadata);
+    if (pending && !recoveringInterrupted) {
+      throw new Error(
+        `检测到未完成升级（${pending.fromVersion} → ${pending.targetVersion}），请先回滚其对应备份：${pending.backup}。`,
+      );
+    }
+    const { modifiedPaths, unverifiablePaths } = await findPostUpgradeModifications(
+      project,
+      metadata,
+      filesRoot,
+      recoveringInterrupted,
+    );
     const pathsToProtect = [...new Set([...modifiedPaths, ...unverifiablePaths])].sort((a, b) => a.localeCompare(b));
     let safetyBackup: string | null = null;
     if (pathsToProtect.length > 0) {
@@ -525,6 +655,7 @@ export async function rollback(
       safetyBackup = await savePreRollbackSnapshot(project, backup, pathsToProtect);
     }
     await rollbackUnlocked(project, backupArgument);
+    if (recoveringInterrupted) await clearInProgress(project);
     return { safetyBackup };
-  });
+  }, { allowStaleRecovery: pendingBeforeLock !== null });
 }

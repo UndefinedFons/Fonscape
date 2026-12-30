@@ -9,6 +9,7 @@ import {
   requireDatabase,
   requireAdmin,
   requireUser,
+  runReadBatch,
   sha256,
   validateTarget,
   versionedAvatarUrl,
@@ -208,7 +209,7 @@ export async function listComments(context: RequestContext, url: URL): Promise<R
 
   // Execute counts, target page resolution, root page, and replies in one
   // batch so concurrent writes cannot mix snapshots across the response.
-  const [totalResult, threadResult, pageResult, rootResult, replyResult] = await db.batch([
+  const [totalResult, threadResult, pageResult, rootResult, replyResult] = await runReadBatch(db, [
     db.prepare(`SELECT COUNT(*) AS count FROM comments c
       WHERE c.content_type = ? AND c.content_slug = ? AND c.status = 'published'
         AND (c.parent_id IS NULL OR EXISTS (

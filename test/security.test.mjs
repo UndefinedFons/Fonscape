@@ -118,6 +118,9 @@ test("runtime maintenance keeps request cleanup separate from counter reconcilia
     assert.equal((await client.execute("SELECT comments_created FROM account_usage")).rows[0].comments_created, 99);
     assert.deepEqual(await reconcileRuntimeCounters(db, 1_000), { reconciledAccounts: 1 });
     assert.equal((await client.execute("SELECT comments_created FROM account_usage")).rows[0].comments_created, 1);
+    await client.execute("DELETE FROM account_usage WHERE user_id = 'member-1'");
+    assert.deepEqual(await reconcileRuntimeCounters(db, 2_000), { reconciledAccounts: 1 });
+    assert.equal((await client.execute("SELECT comments_created FROM account_usage WHERE user_id = 'member-1'")).rows[0].comments_created, 1);
   } finally {
     await client.close();
   }

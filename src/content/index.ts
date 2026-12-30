@@ -46,6 +46,8 @@ const collectionRequests = new Map<string, Promise<unknown>>();
 const featuredRequests = new Map<string, Promise<unknown>>();
 const searchIndexRequests = new Map<string, Promise<unknown>>();
 const failedRequests = new Map<Promise<unknown>, () => void>();
+const negativeCacheEvictions = new Map<string, { expiresAt: number; evict: () => void }>();
+const NEGATIVE_ENTRY_CACHE_TTL_MS = 30 * 1000;
 const emptyCollection: readonly never[] = Object.freeze([]);
 const emptyCollectionRequest = Promise.resolve(emptyCollection);
 
@@ -116,6 +118,7 @@ function isValidFeaturedEntry(entry: unknown): boolean {
 
 export function clearFailedContentRequests(): void {
   for (const evict of [...failedRequests.values()]) evict();
+  for (const entry of [...negativeCacheEvictions.values()]) entry.evict();
 }
 
 function pathFor(kind: string, type: string, value: unknown) {
@@ -254,13 +257,23 @@ export function loadContentEntry(type: string, key: string, parser?: ContentPars
 export function loadContentEntry(type: string, key: string, parser: ContentParser<ContentEntry> | undefined = parsers[type]) {
   const normalizedKey = String(key);
   const cacheKey = `${type}:${normalizedKey}`;
+  const negative = negativeCacheEvictions.get(cacheKey);
+  if (negative && Date.now() >= negative.expiresAt) negative.evict();
   return cachedRequest(entryRequests, cacheKey, async () => {
     const metadataPath = entryPath(type, normalizedKey);
     let metadata: EntryMetadata;
     try {
       metadata = await fetchJson<EntryMetadata>(metadataPath, `${type} 内容`, consumePreloadedEntryResponse(metadataPath));
     } catch (error) {
-      if ((error as { status?: number } | null)?.status === 404) return null;
+      if ((error as { status?: number } | null)?.status === 404) {
+        const entryPromise = entryRequests.get(cacheKey);
+        const evict = () => {
+          if (!entryPromise || entryRequests.get(cacheKey) === entryPromise) entryRequests.delete(cacheKey);
+          negativeCacheEvictions.delete(cacheKey);
+        };
+        negativeCacheEvictions.set(cacheKey, { expiresAt: Date.now() + NEGATIVE_ENTRY_CACHE_TTL_MS, evict });
+        return null;
+      }
       throw error;
     }
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || typeof metadata.body !== "string") {

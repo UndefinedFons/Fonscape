@@ -369,8 +369,9 @@
 
 @media (max-width:760px) {
   .article-index-toolbar { grid-template-columns:1fr; gap:10px; }
-  .article-type-tabs { --type-gap:3px; --type-pad:4px; min-height:54px; border-radius:16px; }
-  .article-type-tabs button { min-height:44px; padding-inline:1px; font-size:10px; }
+  .article-type-tabs { --type-gap:3px; --type-pad:4px; min-height:54px; border-radius:16px; overflow-x:auto; scrollbar-width:none; }
+  .article-type-tabs::-webkit-scrollbar { display:none; }
+  .article-type-tabs button { min-width:52px; min-height:44px; padding-inline:6px; font-size:10px; }
   .article-type-indicator { border-radius:11px; }
   .article-index-actions button { min-height:49px; padding-inline:12px; border-radius:14px; font-size:12px; }
   .article-filter-dialog { padding:19px 17px 16px; }

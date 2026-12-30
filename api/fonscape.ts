@@ -80,7 +80,25 @@ export function createVercelApiContext(request: Request, environment: AppEnv = p
 }
 
 export async function handleVercelApiRequest(request: Request, environment: AppEnv = process.env): Promise<Response> {
-  return onPagesApiRequest(createVercelApiContext(request, environment));
+  try {
+    return await onPagesApiRequest(createVercelApiContext(request, environment));
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: "vercel_api_init_failed",
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    return new Response(JSON.stringify({
+      error: "数据库配置无效或暂时不可用。",
+      code: "database_unavailable",
+    }), {
+      status: 503,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
 }
 
 export default {

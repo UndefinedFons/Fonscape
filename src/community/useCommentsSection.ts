@@ -321,6 +321,7 @@ export function useCommentsSection({ targetType, slug, onStatsChange }: { target
     state,
     threads,
     locatedCommentId,
+    locationTarget,
     pageTopRef,
     replyProps,
     loadPage,

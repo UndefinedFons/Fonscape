@@ -48,12 +48,12 @@ function audioAssetsBinding(assets: AssetsBinding): AssetsBinding {
   return {
     async fetch(input: RequestInfo | URL, init?: RequestInit) {
       const request = new Request(input, init);
-      if (!request.headers.has("Range")) return assets.fetch(request);
-      const headers = new Headers(request.headers);
-      headers.delete("Range");
-      const response = await assets.fetch(new Request(request.url, { method: request.method, headers }));
+      const response = await assets.fetch(request);
+      if (!request.headers.has("Range") || !response.ok || response.status !== 200) {
+        return response;
+      }
       const size = (audioAssetSizes as Readonly<Record<string, number>>)[canonicalAudioPathname(new URL(request.url).pathname)];
-      if (!response.ok || response.status !== 200 || !size || Number(response.headers.get("Content-Length")) > 0) {
+      if (!size || Number(response.headers.get("Content-Length")) > 0) {
         return response;
       }
       const responseHeaders = new Headers(response.headers);

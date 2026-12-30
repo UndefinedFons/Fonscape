@@ -83,8 +83,10 @@ export function buildSitemap(collections: SitemapCollections, siteUrl: unknown, 
   const poems = config.showPoems === true && Array.isArray(collections.poem) ? collections.poem : [];
   const music = config.showMusic === true && Array.isArray(collections.music) ? collections.music : [];
   const latest = (entries: SitemapEntry[]) => entries[0]?.date ? sitemapDate(entries[0].date) : "";
+  const homeDates = [latest(posts), latest(poems), latest(music)].filter(Boolean).sort();
+  const latestHome = homeDates[homeDates.length - 1] || "";
 
-  add(routeHref("/"), latest(posts));
+  add(routeHref("/"), latestHome);
   add(routeHref("/posts"), latest(posts));
   if (config.showCommunity !== false) add(routeHref("/friends"), "");
   add(routeHref("/about"), "");
@@ -111,6 +113,7 @@ export function buildSitemap(collections: SitemapCollections, siteUrl: unknown, 
 
 export function escapeXml(value: unknown): string {
   return String(value ?? "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu, "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

@@ -35,6 +35,13 @@ test("Vercel adapter delegates missing-DB 503 responses and registers waitUntil"
   assert.equal(res.status, 503);
   assert.equal((await res.json()).code, "database_unavailable");
 
+  const invalidDbRes = await handleVercelApiRequest(
+    new Request("https://example.test/api/auth/session"),
+    { VERCEL: "1", TURSO_DATABASE_URL: "not-a-valid-url", TURSO_AUTH_TOKEN: "token" },
+  );
+  assert.equal(invalidDbRes.status, 503);
+  assert.equal((await invalidDbRes.json()).code, "database_unavailable");
+
   const key = Symbol.for("@vercel/request-context");
   const prev = globalThis[key];
   const pending = [];

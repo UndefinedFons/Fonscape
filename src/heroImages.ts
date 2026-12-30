@@ -46,7 +46,8 @@ function getHeroStyle(variant: HeroVariant): HeroStyle {
 }
 
 function pathVariant(path: string): HeroVariant {
-  let normalized = path === "" ? "/" : path;
+  const pathname = path.split(/[?#]/u)[0] || "/";
+  let normalized = pathname === "" ? "/" : pathname;
   if (normalized.startsWith("/post/")) normalized = "/posts";
   if (normalized.startsWith("/poem/")) normalized = "/poems";
   if (normalized.startsWith("/music/")) normalized = "/music";

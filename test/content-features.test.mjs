@@ -22,9 +22,10 @@ test("RSS generation uses parsed posts, stable links, and deterministic UTC date
   try {
     const postsRoot = join(fixtureRoot, "src", "content", "posts");
     await mkdir(postsRoot, { recursive: true });
-    await writeFile(join(postsRoot, "hello.md"), '---\ntitle: "Hello & 世界"\ncategory: "记录"\ndate: "2026-01-02T03:04"\nexcerpt: "摘要 <安全>"\n---\n正文\n');
+    await writeFile(join(postsRoot, "hello.md"), '---\ntitle: "Hello & 世界\\u000b"\ncategory: "记录"\ndate: "2026-01-02T03:04"\nexcerpt: "摘要 <安全>"\n---\n正文\n');
     const feed = buildRssFeed(await readRssPosts(fixtureRoot), "https://blog.example/", { title: "我的博客", description: "简介" });
     assert.match(feed, /<title>Hello &amp; 世界<\/title>/u);
+    assert.equal(feed.includes("\u000b"), false);
     assert.match(feed, /https:\/\/blog\.example\/post\/hello/u);
     assert.match(feed, /<pubDate>Fri, 02 Jan 2026 03:04:00 GMT<\/pubDate>/u);
     assert.match(feed, /<description>摘要 &lt;安全&gt;<\/description>/u);
@@ -36,10 +37,11 @@ test("RSS generation uses parsed posts, stable links, and deterministic UTC date
 test("sitemap generation uses real pathname routes and respects community visibility", () => {
   const collections = {
     post: [{ slug: "hello/world", date: "2026-01-02T03:04", title: "Hello" }],
-    poem: [{ slug: "quiet", date: "2026-01-01", title: "Quiet" }],
+    poem: [{ slug: "quiet", date: "2026-12-01", title: "Quiet" }],
     music: [{ section: "albums", slug: "fons", date: "2025-12-31", title: "Fons" }],
   };
   const visible = buildSitemap(collections, "https://blog.example/", { showPoems: true, showMusic: true });
+  assert.match(visible, /<loc>https:\/\/blog\.example\/<\/loc>\n\s*<lastmod>2026-12-01T00:00:00\.000Z<\/lastmod>/u);
   assert.match(visible, /<loc>https:\/\/blog\.example\/post\/hello\/world<\/loc>/u);
   assert.match(visible, /<loc>https:\/\/blog\.example\/music\/albums\/fons<\/loc>/u);
   assert.equal(visible.includes("https://blog.example/friends"), true);

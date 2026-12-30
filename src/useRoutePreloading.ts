@@ -16,19 +16,31 @@ export function useRoutePreloading(route: string, routeRef: RefObject<{ path: st
   const [glassBackground, setGlassBackground] = useState(() => getGlassBackground(route));
 
   useEffect(() => {
+    let cancelled = false;
     let idleId: number | null = null;
     let timerId: number | null = null;
-    const warmFrequentSurfaces = () => {
-      preloadDialogs();
-      if (!siteConfig.showCommunity) return;
-      if ("requestIdleCallback" in (window as Partial<Window>)) idleId = window.requestIdleCallback(() => preloadAccount(), { timeout: 1800 });
-      else timerId = window.setTimeout(() => preloadAccount(), 500);
-    };
     const connection = navigator.connection;
     if (connection?.saveData || /^(?:slow-)?2g$/u.test(connection?.effectiveType || "")) return undefined;
-    if ("requestIdleCallback" in (window as Partial<Window>)) idleId = window.requestIdleCallback(warmFrequentSurfaces, { timeout: 1600 });
-    else timerId = window.setTimeout(warmFrequentSurfaces, 700);
+    const warmFrequentSurfaces = () => {
+      if (cancelled) return;
+      preloadDialogs();
+      if (!siteConfig.showCommunity) return;
+      if ("requestIdleCallback" in (window as Partial<Window>)) idleId = window.requestIdleCallback(() => { if (!cancelled) void preloadAccount(); }, { timeout: 1800 });
+      else timerId = window.setTimeout(() => { if (!cancelled) void preloadAccount(); }, 500);
+    };
+    const scheduleWarm = () => {
+      if (cancelled) return;
+      if ("requestIdleCallback" in (window as Partial<Window>)) idleId = window.requestIdleCallback(warmFrequentSurfaces, { timeout: 1600 });
+      else timerId = window.setTimeout(warmFrequentSurfaces, 700);
+    };
+    if (document.readyState === "complete") {
+      scheduleWarm();
+    } else {
+      window.addEventListener("load", scheduleWarm, { once: true });
+    }
     return () => {
+      cancelled = true;
+      window.removeEventListener("load", scheduleWarm);
       if (idleId !== null) window.cancelIdleCallback?.(idleId);
       if (timerId !== null) window.clearTimeout(timerId);
     };

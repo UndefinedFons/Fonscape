@@ -34,14 +34,16 @@ const loadAboutModule = () => withFullAssets(() => import("./pages/AboutPage.tsx
 const loadAdminSetupModule = () => withFullFonts(() => import("./pages/AdminSetupPage.tsx"));
 const loadRichArticleModule = () => import("./RichArticleContent.tsx");
 const loadArticleModule = () => withFullFonts(() => Promise.all([import("./pages/ArticlePage.tsx"), loadRichArticleModule()]).then(([module]) => module));
-const loadDialogsModule = () => withFullFonts(() => import("./components/Dialogs.tsx"));
+const loadDialogsRaw = () => import("./components/Dialogs.tsx");
+const loadDialogsModule = () => withFullFonts(loadDialogsRaw);
 const loadFriendsModule = () => withFullAssets(() => import("./pages/FriendsPage.tsx"));
 const loadMusicModule = () => withFullAssets(() => import("./pages/MusicPage.tsx"));
-const loadMusicDetailModule = () => Promise.all([loadMusicModule(), loadRichArticleModule()]).then(([module]) => module);
+const loadMusicDetailModule = loadMusicModule;
 const loadPoemModule = () => withFullFonts(() => import("./pages/PoemPage.tsx"));
 const loadPoemsModule = () => withFullAssets(() => import("./pages/PoemsPage.tsx"));
 const loadPostsModule = () => withFullAssets(() => import("./pages/PostsPage.tsx"));
-const loadAccountModule = () => withFullFonts(() => import("./community/AccountDialog.tsx"));
+const loadAccountRaw = () => import("./community/AccountDialog.tsx");
+const loadAccountModule = () => withFullFonts(loadAccountRaw);
 
 const primaryRouteShells = {
   "/posts": { kicker: "ARTICLE INDEX", title: "文章", description: siteConfig.pages.postsDescription, icon: BookOpenText, variant: "posts" },
@@ -72,12 +74,12 @@ export const PostsPage = retryableLazy(async () => (await loadPostsModule()).Pos
 export const AccountDialog = retryableLazy(async () => (await loadAccountModule()).AccountDialog);
 
 export function preloadDialogs() {
-  return loadDialogsModule().catch(() => {});
+  return loadDialogsRaw().catch(() => {});
 }
 
 export function preloadAccount() {
   if (!siteConfig.showCommunity) return Promise.resolve();
-  return loadAccountModule().catch(() => {});
+  return loadAccountRaw().catch(() => {});
 }
 
 const prefetchedRouteModules = new Map<() => Promise<unknown>, Promise<unknown>>();

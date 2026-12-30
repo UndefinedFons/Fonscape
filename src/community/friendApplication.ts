@@ -27,6 +27,8 @@ function validateApplication(fields: Partial<FriendApplicationData>): string[] {
   return errors;
 }
 
+const hasOwn = (object: object, key: string): boolean => Object.prototype.hasOwnProperty.call(object, key);
+
 export function parseFriendApplication(body: unknown): FriendApplication | null {
   const lines = String(body || "").replaceAll("\r\n", "\n").split("\n");
   const markerIndex = lines.findIndex((line) => line.trim() === FRIEND_APPLICATION_MARKER);
@@ -38,11 +40,11 @@ export function parseFriendApplication(body: unknown): FriendApplication | null 
     const match = line.match(/^\s*(site|url|desc|color)\s*:\s*(.*?)\s*$/u);
     if (!match) continue;
     const [, key, rawValue] = match as [string, keyof FriendApplicationData, string];
-    if (Object.hasOwn(fields, key)) duplicates.add(key);
+    if (hasOwn(fields, key)) duplicates.add(key);
     else fields[key] = parseFieldValue(rawValue).trim();
   }
 
-  const missing = FRIEND_APPLICATION_FIELDS.filter((field) => !Object.hasOwn(fields, field));
+  const missing = FRIEND_APPLICATION_FIELDS.filter((field) => !hasOwn(fields, field));
   const errors = [
     ...missing.map((field) => `缺少 ${field} 字段`),
     ...[...duplicates].map((field) => `${field} 字段不能重复`),

@@ -2,7 +2,6 @@ import { requireDatabase } from "../community.ts";
 import {
   DAY,
   HOUR,
-  consumeFixedWindow,
   policyKey,
 } from "./limits.ts";
 
@@ -27,13 +26,21 @@ export async function cleanupRuntimeData(
 // Trigger-maintained aggregates are authoritative during normal operation.
 // This full reconciliation is intentionally reserved for scheduled recovery;
 // it must never make an ordinary API write scan every runtime table.
+const MAINTENANCE_WINDOW_MS = 6 * HOUR;
+const lastMaintenanceAttempt = new WeakMap<Database, number>();
+
 export async function reconcileRuntimeCounters(db: Database, now = Date.now()): Promise<{ reconciledAccounts: number }> {
   const [accountUsage] = await db.batch([
-    db.prepare(`UPDATE account_usage
-      SET comments_created = (
-        SELECT COUNT(*) FROM comments
-        WHERE comments.user_id = account_usage.user_id AND comments.status != 'deleted'
-      ), updated_at = ?`).bind(now),
+    db.prepare(`INSERT INTO account_usage (user_id, comments_created, updated_at)
+      SELECT u.id, COALESCE((
+        SELECT COUNT(*) FROM comments c
+        WHERE c.user_id = u.id AND c.status != 'deleted'
+      ), 0), ?
+      FROM users u
+      WHERE true
+      ON CONFLICT(user_id) DO UPDATE SET
+        comments_created = excluded.comments_created,
+        updated_at = excluded.updated_at`).bind(now),
     db.prepare(`INSERT INTO storage_counters (metric, value, updated_at)
       VALUES ('member_accounts', (SELECT COUNT(*) FROM users WHERE role = 'member'), ?)
       ON CONFLICT(metric) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(now),
@@ -61,11 +68,28 @@ export async function reconcileRuntimeCounters(db: Database, now = Date.now()): 
   };
 }
 
+async function claimMaintenanceWindow(db: Database, key: string, windowMs: number, now: number): Promise<boolean> {
+  const resetBefore = now - windowMs;
+  const result = await db.prepare(`INSERT INTO rate_limits (key, window_started_at, count, updated_at)
+    VALUES (?, ?, 1, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      window_started_at = excluded.window_started_at,
+      count = 1,
+      updated_at = excluded.updated_at
+    WHERE rate_limits.window_started_at <= ?
+    RETURNING 1 AS claimed`)
+    .bind(key, now, now, resetBefore).run();
+  return Boolean(result.results?.length);
+}
+
 async function maintenance(context: RequestContext): Promise<void> {
   const db = requireDatabase(context.env);
   const now = Date.now();
-  const key = await policyKey(context, "maintenance", "global", "global", 6 * HOUR);
-  if (!await consumeFixedWindow(db, key, 1, 6 * HOUR, now)) return;
+  const previous = lastMaintenanceAttempt.get(db) || 0;
+  if (now - previous < MAINTENANCE_WINDOW_MS) return;
+  lastMaintenanceAttempt.set(db, now);
+  const key = await policyKey(context, "maintenance", "global", "global", MAINTENANCE_WINDOW_MS);
+  if (!await claimMaintenanceWindow(db, key, MAINTENANCE_WINDOW_MS, now)) return;
   await cleanupRuntimeData(db, now);
 }
 

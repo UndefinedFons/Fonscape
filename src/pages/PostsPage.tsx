@@ -425,20 +425,27 @@ function ArticleFilterDialog({ tags, series, selectedTag, selectedSeries, onTag,
 function ArticleArchive({ posts: filteredPosts, stats = {}, onBack, onStatsTargets }: { posts: readonly PostMetadata[]; stats?: ContentStats; onBack: () => void; onStatsTargets: OnStatsTargets }) {
   const years = [...new Set(filteredPosts.map((post) => post.date.slice(0, 4)))].sort().reverse();
   const yearsKey = JSON.stringify(years);
-  const filteredPostsKey = JSON.stringify(filteredPosts.map((post) => [post.slug, post.date]));
   const [year, setYear] = useState(years[0] || "");
   const yearPosts = filteredPosts.filter((post) => post.date.startsWith(year));
   const months = [...new Set(yearPosts.map((post) => post.date.slice(5, 7)))].sort().reverse();
+  const monthsKey = JSON.stringify(months);
   const [month, setMonth] = useState("");
   const [switching, setSwitching] = useState("");
   const [wrapHeight, setWrapHeight] = useState<number | null>(null);
   const archiveTimer = useRef(0);
   const archiveWrapRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const availableYears = JSON.parse(yearsKey);
-    setYear((currentYear) => availableYears.includes(currentYear) ? currentYear : availableYears[0] || "");
-    setMonth("");
-  }, [filteredPostsKey, yearsKey]);
+    const availableYears = JSON.parse(yearsKey) as string[];
+    setYear((currentYear) => {
+      if (availableYears.includes(currentYear)) return currentYear;
+      setMonth("");
+      return availableYears[0] || "";
+    });
+  }, [yearsKey]);
+  useEffect(() => {
+    const availableMonths = JSON.parse(monthsKey) as string[];
+    setMonth((currentMonth) => !currentMonth || availableMonths.includes(currentMonth) ? currentMonth : "");
+  }, [monthsKey]);
   useEffect(() => () => window.clearTimeout(archiveTimer.current), []);
   useEffect(() => {
     if (switching !== "entering") return undefined;

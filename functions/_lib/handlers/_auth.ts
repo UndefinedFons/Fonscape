@@ -9,6 +9,7 @@ import {
   json,
   normalizeNickname,
   normalizeUsername,
+  prepareInitialSession,
   publicUser,
   readJson,
   requireDatabase,
@@ -51,10 +52,12 @@ export async function register(context: RequestContext): Promise<Response> {
   const password = validatePassword(input.password);
   const existing = await db.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1").bind(username).first();
   if (existing) throw new ApiError(409, "这个账户名已经被使用。", "username_exists");
+  const maximumAccounts = limitFromEnv(context.env, "MAX_MEMBER_ACCOUNTS");
+  limitFromEnv(context.env, "MAX_ACTIVE_SESSIONS");
   const credentials = await hashPassword(password);
   const id = crypto.randomUUID();
   const now = Date.now();
-  const maximumAccounts = limitFromEnv(context.env, "MAX_MEMBER_ACCOUNTS");
+  const auth = await prepareInitialSession(db, id, context.request, now);
   let results;
   try {
     results = await db.batch([
@@ -71,6 +74,7 @@ export async function register(context: RequestContext): Promise<Response> {
         ON CONFLICT(metric) DO UPDATE SET
           value = storage_counters.value + 1,
           updated_at = excluded.updated_at`).bind(now, id),
+      auth.statement,
     ]);
   } catch (error) {
     if (isUsernameConflict(error)) throw new ApiError(409, "这个账户名已经被使用。", "username_exists");
@@ -79,7 +83,6 @@ export async function register(context: RequestContext): Promise<Response> {
   if (Number(results[0]?.meta?.changes || 0) === 0) {
     throw new ApiError(503, "注册名额暂时已满。", "registration_capacity_reached");
   }
-  const auth = await createSession(db, id, context.request, limitFromEnv(context.env, "MAX_ACTIVE_SESSIONS"));
   const user = await userById(db, id) as UserRow;
   return json({ user: publicUser(user) }, 201, { "Set-Cookie": auth.cookie });
 }
@@ -103,10 +106,12 @@ export async function setupAdmin(context: RequestContext): Promise<Response> {
   if (existingUsername) throw new ApiError(409, "这个账户名已经被使用。", "username_exists");
   const nickname = normalizeNickname(input.nickname === undefined ? username.slice(0, 10) : input.nickname);
   const password = validatePassword(input.password);
+  limitFromEnv(context.env, "MAX_ACTIVE_SESSIONS");
   const credentials = await hashPassword(password);
   const id = crypto.randomUUID();
   const claim = crypto.randomUUID();
   const now = Date.now();
+  const auth = await prepareInitialSession(db, id, context.request, now);
   let results;
   try {
     results = await db.batch([
@@ -125,6 +130,7 @@ export async function setupAdmin(context: RequestContext): Promise<Response> {
       db.prepare(`INSERT INTO account_usage (user_id, comments_created, updated_at)
         SELECT ?, 0, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'admin')`)
         .bind(id, now, id),
+      auth.statement,
     ]);
   } catch (error) {
     if (isUsernameConflict(error)) throw new ApiError(409, "这个账户名已经被使用。", "username_exists");
@@ -133,7 +139,6 @@ export async function setupAdmin(context: RequestContext): Promise<Response> {
   if (Number(results[1]?.meta?.changes || 0) !== 1) {
     throw new ApiError(409, "管理员账户已经完成初始化。", "admin_already_initialized");
   }
-  const auth = await createSession(db, id, context.request, limitFromEnv(context.env, "MAX_ACTIVE_SESSIONS"));
   const user = await userById(db, id) as UserRow;
   return json({ user: publicUser(user) }, 201, { "Set-Cookie": auth.cookie });
 }

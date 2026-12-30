@@ -29,7 +29,7 @@ test("Worker routes API requests, audio ranges, and canonicalizes escaped audio 
   const bytes = new TextEncoder().encode("0123456789");
   const audioRes = await worker.fetch(
     new Request("https://example.com/audio/example.mp3", { headers: { Range: "bytes=2-5" } }),
-    { ASSETS: { fetch: async (req) => { assert.equal(req.headers.has("Range"), false); return new Response(bytes, { headers: { "Content-Length": "10", "Content-Type": "audio/mpeg" } }); } } },
+    { ASSETS: { fetch: async (req) => { assert.equal(req.headers.get("Range"), "bytes=2-5"); return new Response(bytes, { headers: { "Content-Length": "10", "Content-Type": "audio/mpeg" } }); } } },
     executionContext(),
   );
   assert.equal(audioRes.status, 206);

@@ -37,7 +37,7 @@ export function ReplyEditor({ closing, immediateOpen, onClosed, children }: { cl
     const toMilliseconds = (value: string) => value.endsWith("ms") ? Number.parseFloat(value) : Number.parseFloat(value) * 1000;
     const durations = transitionStyle.transitionDuration.split(",").map((value) => toMilliseconds(value.trim()));
     const delays = transitionStyle.transitionDelay.split(",").map((value) => toMilliseconds(value.trim()));
-    const transitionTime = durations.reduce((longest, duration, index) => Math.max(longest, duration + (delays[index] ?? delays.at(-1) ?? 0)), 0);
+    const transitionTime = durations.reduce((longest, duration, index) => Math.max(longest, duration + (delays[index] ?? delays[delays.length - 1] ?? 0)), 0);
     const fallback = window.setTimeout(finish, reducedMotion ? 0 : Math.ceil(transitionTime) + 80);
     return () => window.clearTimeout(fallback);
   }, [closing]);

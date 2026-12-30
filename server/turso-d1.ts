@@ -101,5 +101,15 @@ export function createTursoD1Database({ url, authToken, client }: { url?: string
       });
       return (await databaseClient.batch(descriptors, "write")).map(resultToD1<T>);
     },
+    async readBatch<T extends DatabaseRow = DatabaseRow>(statements: import("../functions/types.ts").PreparedStatement[]): Promise<DatabaseResult<T>[]> {
+      if (!Array.isArray(statements)) throw new TypeError("D1 readBatch expects an array of prepared statements");
+      const descriptors = statements.map((statement) => {
+        if (!(statement instanceof TursoD1PreparedStatement) || !statement.belongsTo(databaseClient)) {
+          throw new TypeError("D1 readBatch only accepts adapter prepared statements");
+        }
+        return statement.descriptor();
+      });
+      return (await databaseClient.batch(descriptors, "read")).map(resultToD1<T>);
+    },
   });
 }

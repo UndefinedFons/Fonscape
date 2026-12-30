@@ -322,3 +322,23 @@ test("manual rollback refuses to overwrite post-upgrade edits unless forced with
   const [legacySnapshot] = await readdir(legacyPreRollback);
   assert.equal(await readFile(join(legacyPreRollback, legacySnapshot, "files", "src/App.jsx"), "utf8"), "const version = 'legacy-edit';\n");
 });
+
+test("manual rollback recovers an interrupted upgrade recorded by in-progress.json", async (context) => {
+  const site = await createUpdaterFixture(context);
+  await site.update(["--apply"]);
+  const backup = await site.latestBackup();
+  await put(site.project, ".fonscape-version", "1.0.0\n");
+  await writeJson(join(site.project, ".fonscape-update", "in-progress.json"), {
+    schemaVersion: 1,
+    backup: `.fonscape-update/backups/${backup.split("/").pop()}`,
+    fromVersion: "1.0.0",
+    targetVersion: "1.1.0",
+    startedAt: new Date().toISOString(),
+  });
+  await writeJson(join(site.project, ".fonscape-update", "update.lock"), { pid: 999999, startedAt: new Date().toISOString() });
+  await assert.rejects(site.update(), /未完成/u);
+  await site.rollback(backup);
+  assert.equal(await readFile(join(site.project, "src/App.jsx"), "utf8"), "const version = 'old';\n");
+  assert.equal(await readFile(join(site.project, ".fonscape-version"), "utf8"), "1.0.0\n");
+  await assert.rejects(access(join(site.project, ".fonscape-update", "in-progress.json")), { code: "ENOENT" });
+});

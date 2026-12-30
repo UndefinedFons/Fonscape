@@ -49,6 +49,7 @@ export const DEFAULT_ABUSE_LIMITS: Readonly<Record<AbuseLimitName, number>> = Ob
 });
 
 const RATE_LIMIT_SECRET_BYTES = 32;
+const rateLimitSecretCache = new WeakMap<Database, string>();
 
 export function limitFromEnv(env: AppEnv, name: string, fallback: number = DEFAULT_ABUSE_LIMITS[name as AbuseLimitName]): number {
   const configured = env?.[name as AbuseLimitName];
@@ -71,6 +72,11 @@ export async function rateLimitSecret(context: RequestContext): Promise<string> 
   context.data ||= {};
   if (context.data.rateLimitSecret) return context.data.rateLimitSecret;
   const db = requireDatabase(context.env);
+  const cached = rateLimitSecretCache.get(db);
+  if (cached) {
+    context.data.rateLimitSecret = cached;
+    return cached;
+  }
   const candidate = randomSecret();
   const initialized = await db.prepare(`UPDATE site_runtime
     SET rate_limit_secret = ?
@@ -85,6 +91,7 @@ export async function rateLimitSecret(context: RequestContext): Promise<string> 
   if (secret.length < RATE_LIMIT_SECRET_BYTES) {
     throw new ApiError(503, "服务安全数据尚未完成初始化。", "rate_limit_unavailable");
   }
+  rateLimitSecretCache.set(db, secret);
   context.data.rateLimitSecret = secret;
   return secret;
 }
