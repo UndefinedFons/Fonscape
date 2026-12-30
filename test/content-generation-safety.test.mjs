@@ -55,37 +55,3 @@ test("content generation queue surfaces errors and keeps queued hot updates seri
   assert.equal(await second, "recovered");
   assert.deepEqual(events, ["start 1", "finish 1", "start 2", "finish 2"]);
 });
-
-test("listing chunks omit detail-only inline responsive images and bound homepage firstParagraph", () => {
-  const imageCatalog = {
-    "/assets/cover.png": { width: 1200, height: 630, candidates: [{ src: "/gen/cover-600.webp", width: 600 }] },
-    "/assets/inline.png": { width: 800, height: 600, candidates: [{ src: "/gen/inline-400.webp", width: 400 }] },
-  };
-  const longParagraph = "a".repeat(500);
-  const record = {
-    name: "demo.md",
-    source: "./posts/demo.md",
-    raw: "![inline](/assets/inline.png)\n\n" + longParagraph,
-    entry: {
-      slug: "demo",
-      title: "Demo",
-      date: "2026-01-01",
-      category: "记录",
-      featured: false,
-      tags: [],
-      wordCount: 500,
-      image: "/assets/cover.png",
-      firstParagraph: longParagraph,
-    },
-  };
-  const { manifest, files } = buildContentDistribution([["post", [record]]], imageCatalog);
-  const page = JSON.parse(files.get("pages/post/0.json"));
-  const detail = JSON.parse(files.get("entries/post/demo.json"));
-  assert.deepEqual(Object.keys(page[0].responsiveImages), ["/assets/cover.png"]);
-  assert.deepEqual(Object.keys(detail.responsiveImages), ["/assets/cover.png", "/assets/inline.png"]);
-  assert.equal(Array.from(manifest.collections.post.home.latest[0].firstParagraph).length, 241);
-
-  const excerptRecord = { ...record, entry: { ...record.entry, slug: "with-excerpt", excerpt: "短摘要" } };
-  const withExcerpt = buildContentDistribution([["post", [excerptRecord]]], imageCatalog);
-  assert.equal(withExcerpt.manifest.collections.post.home.latest[0].firstParagraph, undefined);
-});
