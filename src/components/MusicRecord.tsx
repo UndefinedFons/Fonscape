@@ -8,6 +8,7 @@ import { PushPin } from "@phosphor-icons/react/PushPin";
 import { parseMetingLibraryUrl } from "../musicSources.ts";
 import { getMusicSectionLabel } from "../musicSections.ts";
 import { musicSession } from "../musicSession.ts";
+import { useMusicLiveMetadata } from "../musicLiveMetadata.ts";
 import { useMusicSession } from "../useMusicSession.ts";
 import { activeLyricIndex, centerLyricLine } from "../musicLyrics.ts";
 import { contentRoute } from "../routes.ts";
@@ -15,6 +16,7 @@ import { useResponsiveImage } from "../useResponsiveImage.ts";
 import type { MusicReviewMetadata } from "../types.ts";
 
 export function MusicRecord({ entry, eager = false, order = 0 }: { entry: MusicReviewMetadata; eager?: boolean; order?: number }) {
+  const live = useMusicLiveMetadata(entry);
   const state = useMusicSession();
   const active = state.entry?.section === entry.section && state.entry?.slug === entry.slug;
   const playing = active && state.playing;
@@ -30,19 +32,22 @@ export function MusicRecord({ entry, eager = false, order = 0 }: { entry: MusicR
   const progress = active && state.duration ? state.time / state.duration * 100 : 0;
   const toggle = () => {
     if (active && state.status === "ready") musicSession.toggle();
-    else if (!loading) void musicSession.load(entry);
+    else if (!loading) void musicSession.load({ ...entry, ...live });
   };
+  const target = parseMetingLibraryUrl(entry.url);
   const album = entry.section === "albums";
-  const artwork = track?.cover && parseMetingLibraryUrl(entry.url)?.type === "playlist" ? track.cover : entry.image;
+  const artwork = track?.cover && target?.type === "playlist" ? track.cover : live.image;
+  const artworkKey = track?.cover && target?.type === "playlist" ? `art:${track.cover}` : "art:collection";
+  const copyKey = `copy:${track?.id || "collection"}`;
   const image = useResponsiveImage(artwork, "(max-width: 760px) 44vw, (max-width: 1040px) 30vw, 280px");
   const href = contentRoute("music", entry);
   return <article className={`music-record${album ? " music-record--album" : ""}${active ? " is-active" : ""}${playing ? " is-playing" : ""}`} style={{ "--music-order": order } as CSSProperties}>
-    <a className="music-record-art" href={href} aria-label={`聆听 ${entry.sourceTitle}`}>
-      {image.src ? <img key={image.src} {...image} alt={`${entry.sourceTitle}的封面`} loading={eager ? "eager" : "lazy"} decoding="async" /> : <Disc className="music-record-fallback" size={68} weight="duotone" />}
+    <a className="music-record-art" href={href} aria-label={`聆听 ${live.sourceTitle}`}>
+      {image.src ? <img key={artworkKey} {...image} alt={`${live.sourceTitle}的封面`} loading={eager ? "eager" : "lazy"} decoding="async" /> : <Disc className="music-record-fallback" size={68} weight="duotone" />}
       {playing && state.lyrics.length > 0 && <div className="music-record-lyric" ref={lyricScroll} aria-label="同步歌词">{state.lyrics.map((line, index) => <p key={`${line.time}-${index}`} data-line={index} className={index === activeLine ? "is-current" : ""}><span>{line.text}</span>{line.translation && <small>{line.translation}</small>}</p>)}</div>}
-      <span className="music-record-kind">{getMusicSectionLabel(entry.section)}</span>{entry.featured && <span className="music-record-pinned"><PushPin size={12} weight="fill" />置顶</span>}<div className="music-record-copy" key={track?.id || "collection"}><h3>{track?.title || entry.sourceTitle}</h3><p>{track?.artist || entry.sourceMeta || ""}</p></div>
+      <span className="music-record-kind">{getMusicSectionLabel(entry.section)}</span>{entry.featured && <span className="music-record-pinned"><PushPin size={12} weight="fill" />置顶</span>}<div className="music-record-copy" key={copyKey}><h3>{track?.title || live.sourceTitle}</h3><p>{track?.artist || live.sourceMeta || ""}</p></div>
     </a>
-    {parseMetingLibraryUrl(entry.url) && <button aria-label={`${playing ? "暂停" : "播放"} ${entry.sourceTitle}`} aria-pressed={playing} aria-busy={loading} onClick={toggle}><span className={`music-control-icon${loading ? " is-loading" : ""}`} key={loading ? "loading" : String(playing)}>{loading ? <SpinnerGap size={20} /> : playing ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}</span></button>}
+    {target && <button aria-label={`${playing ? "暂停" : "播放"} ${live.sourceTitle}`} aria-pressed={playing} aria-busy={loading} onClick={toggle}><span className={`music-control-icon${loading ? " is-loading" : ""}`} key={loading ? "loading" : String(playing)}>{loading ? <SpinnerGap size={20} /> : playing ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}</span></button>}
     {playing && <div className="music-record-progress" aria-hidden="true"><span style={{ transform: `scaleX(${progress / 100})` }} /></div>}
   </article>;
 }

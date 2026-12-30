@@ -198,6 +198,9 @@ async function resolveMusicRecords(
       ? `sourceTitle: ${JSON.stringify(metadata.sourceTitle)}` : line);
     record.raw = `---\n${[...lines, ...additions].join("\n")}\n---\n${record.raw.slice(header[0].length)}`;
     record.entry = parseMusicReviewMetadata(record.source, record.raw);
+    if (target.type === "playlist" && fields.length) {
+      record.entry = { ...record.entry, liveMetadata: [...fields] };
+    }
   }
 }
 
@@ -335,6 +338,7 @@ function homeEntry(type: string, entry: GeneratedEntry, imageCatalog: ImageCatal
     ...(entry.sourceMeta ? { sourceMeta: String(entry.sourceMeta) } : {}),
     featured: Boolean(entry.featured),
     ...(Number.isInteger(entry.featuredOrder) ? { featuredOrder: entry.featuredOrder } : {}),
+    ...(Array.isArray(entry.liveMetadata) && entry.liveMetadata.length ? { liveMetadata: entry.liveMetadata } : {}),
   };
   return common;
 }

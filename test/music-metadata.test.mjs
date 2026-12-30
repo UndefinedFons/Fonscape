@@ -48,8 +48,33 @@ test("URL/date inference, manual overrides, and generated artifacts share metada
   assert.equal(await readFile(join(root, "src/content/music/note.md"), "utf8"), raw);
   const pages = JSON.parse(await readFile(join(root, "public/fonscape/content/pages/music/0.json"), "utf8"));
   assert.equal(pages.find((p) => p.slug === "note").sourceTitle, metadata.sourceTitle);
+  assert.equal(pages.find((p) => p.slug === "note").liveMetadata, undefined);
   assert.equal(pages.find((p) => p.slug === "override").sourceMeta, "手动音乐人");
   assert.equal(pages.find((p) => p.slug === "override").image, "");
+
+  const playlistRoot = await workspace(context);
+  await writeFile(
+    join(playlistRoot, "src/content/music/auto-pl.md"),
+    "---\nurl: https://music.163.com/playlist?id=555\ndate: 2026-10-03\n---\n",
+  );
+  await writeFile(
+    join(playlistRoot, "src/content/music/pinned-cover.md"),
+    "---\nurl: https://music.163.com/playlist?id=555\ndate: 2026-10-03\nimage: \"https://images.example.test/custom.jpg\"\nliveMetadata: [\"image\"]\n---\n",
+  );
+  await writeFile(
+    join(playlistRoot, "src/content/music/all-manual.md"),
+    "---\nurl: https://music.163.com/playlist?id=555\ndate: 2026-10-03\nsourceTitle: \"固定\"\nsourceMeta: \"\"\nimage: \"\"\nliveMetadata: [\"sourceTitle\", \"image\"]\n---\n",
+  );
+  await generateContentArtifacts({ projectRoot: playlistRoot, resolveMetadata: async () => metadata });
+  const plPages = JSON.parse(await readFile(join(playlistRoot, "public/fonscape/content/pages/music/0.json"), "utf8"));
+  assert.deepEqual(plPages.find((p) => p.slug === "auto-pl").liveMetadata, ["sourceTitle", "sourceMeta", "image"]);
+  assert.deepEqual(plPages.find((p) => p.slug === "pinned-cover").liveMetadata, ["sourceTitle", "sourceMeta"]);
+  assert.equal(plPages.find((p) => p.slug === "all-manual").liveMetadata, undefined);
+  const metadataModule = await readFile(join(playlistRoot, "functions/_generated/content-metadata.js"), "utf8");
+  const plManifest = JSON.parse(metadataModule.match(/Object\.freeze\(([\s\S]*)\);/u)[1]);
+  assert.deepEqual(plManifest.collections.music.home.latest.find((p) => p.slug === "auto-pl").liveMetadata, ["sourceTitle", "sourceMeta", "image"]);
+  assert.equal(plManifest.collections.music.home.latest.find((p) => p.slug === "all-manual").liveMetadata, undefined);
+  assert.equal(parseMusicReview("reserved.md", "---\nurl: https://music.163.com/playlist?id=555\ndate: 2026-10-03\nliveMetadata: [\"image\"]\n---\n").liveMetadata, undefined);
 });
 
 test("failed metadata requests never poison the cache or overwrite prior generated content", async (context) => {

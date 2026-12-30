@@ -28,7 +28,7 @@ import {
 } from "../_lib/handlers/_comments.ts";
 import { contentStats, recordContentView, siteRuntime } from "../_lib/handlers/_stats.ts";
 import { routeParts } from "../_lib/handlers/_shared.ts";
-import { musicAudio, musicLibrary, musicLibraryAudio, musicLibraryLyrics, musicMetadata } from "../_lib/music.ts";
+import { musicAudio, musicLibrary, musicLibraryAudio, musicLibraryLyrics, musicLibraryMetadata, musicMetadata } from "../_lib/music.ts";
 
 import type { RequestContext } from "../types.ts";
 
@@ -59,6 +59,7 @@ async function handle(context: RequestContext): Promise<Response> {
   if (method === "POST" && parts[0] === "content" && parts[1] === "view" && parts.length === 2) return recordContentView(context);
   if (method === "GET" && parts[0] === "site" && parts[1] === "runtime" && parts.length === 2) return siteRuntime(context);
   if (method === "GET" && parts[0] === "music" && parts[1] === "library" && parts.length === 2) return musicLibrary(context, url);
+  if (method === "GET" && parts[0] === "music" && parts[1] === "library" && parts[2] === "metadata" && parts.length === 3) return musicLibraryMetadata(context, url);
   if ((method === "GET" || method === "HEAD") && parts[0] === "music" && parts[1] === "library" && parts[2] === "audio" && parts.length === 3) return musicLibraryAudio(context, url);
   if (method === "GET" && parts[0] === "music" && parts[1] === "library" && parts[2] === "lyrics" && parts.length === 3) return musicLibraryLyrics(context, url);
   if (method === "GET" && parts[0] === "music" && parts[1] === "resolve" && parts.length === 2) return musicMetadata(context, url);

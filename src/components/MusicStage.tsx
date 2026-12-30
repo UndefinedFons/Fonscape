@@ -14,6 +14,7 @@ import { SpeakerHigh } from "@phosphor-icons/react/SpeakerHigh";
 import { SpeakerSlash } from "@phosphor-icons/react/SpeakerSlash";
 import { MusicQueueDialog } from "./MusicQueueDialog.tsx";
 import { musicSession } from "../musicSession.ts";
+import { useMusicLiveMetadata } from "../musicLiveMetadata.ts";
 import { useMusicSession } from "../useMusicSession.ts";
 import { activeLyricIndex, centerLyricLine, formatMusicTime } from "../musicLyrics.ts";
 import { contentRoute } from "../routes.ts";
@@ -30,9 +31,10 @@ export function MusicStage({ seed }: { seed: MusicReviewMetadata }) {
   const state = useMusicSession();
   const sameEntry = state.entry?.section === seed.section && state.entry?.slug === seed.slug;
   const entry = sameEntry ? state.entry! : seed;
+  const live = useMusicLiveMetadata(entry);
   const track = sameEntry ? state.tracks[state.index] : undefined;
   const target = parseMetingLibraryUrl(seed.url);
-  const image = useResponsiveImage(track?.cover || entry.image, "(max-width: 760px) 240px, 340px");
+  const image = useResponsiveImage(track?.cover || live.image, "(max-width: 760px) 240px, 340px");
   const [showQueue, setShowQueue] = useState(false);
   const [showVolume, setShowVolume] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 760px)").matches);
@@ -92,13 +94,13 @@ export function MusicStage({ seed }: { seed: MusicReviewMetadata }) {
           </span>
           <div className="music-stage-art">
             {image.src ? (
-              <img {...image} alt={`${track?.title || entry.sourceTitle}的封面`} decoding="async" />
+              <img {...image} alt={`${track?.title || live.sourceTitle}的封面`} decoding="async" />
             ) : (
               <Disc size={96} weight="duotone" />
             )}
           </div>
-          <h2>{track?.title || entry.sourceTitle}</h2>
-          <p className="music-stage-artist">{track?.artist || entry.sourceMeta || ""}</p>
+          <h2>{track?.title || live.sourceTitle}</h2>
+          <p className="music-stage-artist">{track?.artist || live.sourceMeta || ""}</p>
           {!track && (
             <div className="music-stage-start">
               {target && state.status === "error" && (
