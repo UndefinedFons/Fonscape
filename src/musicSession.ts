@@ -192,11 +192,39 @@ export function createMusicSession() {
     const controller = new AbortController();
     request = controller;
     update({ entry, tracks: [], index: 0, status: "loading", playing: false, buffering: false, time: 0, duration: 0, error: "", lyrics: [], lyricStatus: "idle", truncated: false });
-    try {
+    const waitBeforeRetry = (signal: AbortSignal, ms: number) => new Promise<void>((resolve, reject) => {
+      if (signal.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
+      const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const fetchLibraryOnce = async (): Promise<{ response: Response; result: MusicLibraryResult & { error?: string }; parseFailed: boolean }> => {
       const query = new URLSearchParams({ source: target.source, type: target.type, id: target.id });
       const response = await fetch(`/api/music/library?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]) });
-      const result = await response.json() as MusicLibraryResult & { error?: string };
+      // Consume body text before parsing JSON so mid-stream transport failures retry.
+      const text = await response.text();
+      try {
+        return { response, result: JSON.parse(text) as MusicLibraryResult & { error?: string }, parseFailed: false };
+      } catch {
+        return { response, result: { tracks: [], truncated: false }, parseFailed: true };
+      }
+    };
+    try {
+      let fetched: { response: Response; result: MusicLibraryResult & { error?: string }; parseFailed: boolean };
+      for (let attempt = 0; ; attempt += 1) {
+        if (attempt > 0) await waitBeforeRetry(controller.signal, 350);
+        try {
+          const current = await fetchLibraryOnce();
+          if (!current.response.ok && current.response.status >= 500 && attempt === 0) continue;
+          fetched = current;
+          break;
+        } catch (error) {
+          if (controller.signal.aborted || attempt === 1) throw error;
+        }
+      }
+      const { response, result, parseFailed } = fetched;
       if (!response.ok) throw new Error(result.error || "音乐暂时无法加载，请重试。");
+      if (parseFailed) throw new Error("音乐暂时无法加载，请重试。");
       if (currentGeneration !== generation || controller.signal.aborted) return;
       if (!result.tracks?.length) throw new Error("这里暂时没有可播放的曲目。");
       update({ tracks: result.tracks, status: "ready", truncated: result.truncated });

@@ -144,6 +144,8 @@ export interface Poem extends DatedEntry {
 
 export type PoemMetadata = Omit<Poem, "lines">;
 
+export type MusicLiveMetadataField = "sourceTitle" | "sourceMeta" | "image";
+
 export interface MusicReview extends DatedEntry {
   title: string;
   section: MusicSection;
@@ -158,6 +160,7 @@ export interface MusicReview extends DatedEntry {
   sourceTitle: string;
   sourceMeta?: string;
   action?: string;
+  liveMetadata?: readonly MusicLiveMetadataField[];
 }
 
 export type MusicReviewMetadata = Omit<MusicReview, "content">;
@@ -231,6 +234,7 @@ export interface HomeMusic extends DatedEntry {
   section: MusicSection;
   featured: boolean;
   featuredOrder?: number;
+  liveMetadata?: readonly MusicLiveMetadataField[];
   responsiveImages?: Record<string, ResponsiveImageMetadata | undefined>;
 }
 

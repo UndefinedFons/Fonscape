@@ -185,7 +185,7 @@ export function parseMusicReview(path: string, source: string, options?: { inclu
 export function parseMusicReview(path: string, source: string, options: ParserOptions): MusicReview | MusicReviewMetadata;
 export function parseMusicReview(path: string, source: string, options: ParserOptions = {}): MusicReview | MusicReviewMetadata {
   const { data, filename, content } = parseMarkdownSource(path, source);
-  const { content: _frontmatterContent, reading: _reading, kind: _kind, ...frontmatter } = data;
+  const { content: _frontmatterContent, reading: _reading, kind: _kind, liveMetadata: _liveMetadata, ...frontmatter } = data;
   validateOptionalStrings(data, ["title", "slug", "section", "excerpt", "image", "url", "sourceTitle", "sourceMeta", "action"], path);
   if (!content && typeof data.excerpt === "string" && data.excerpt.trim()) {
     throw new Error(`${path} 的 excerpt（手记摘要）需要 Markdown 正文。请补充正文，或删除 excerpt。`);

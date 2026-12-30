@@ -17,6 +17,7 @@ import { SpinnerGap } from "@phosphor-icons/react/SpinnerGap";
 import { Pause } from "@phosphor-icons/react/Pause";
 import { Play } from "@phosphor-icons/react/Play";
 import { musicSession } from "../musicSession.ts";
+import { useMusicLiveMetadata } from "../musicLiveMetadata.ts";
 import { useMusicSession } from "../useMusicSession.ts";
 import { parseMetingLibraryUrl } from "../musicSources.ts";
 import { Disc } from "@phosphor-icons/react/Disc";
@@ -33,34 +34,35 @@ const showMusic = sectionState.music;
 const homeStatsCount = 1 + Number(showPoems) + Number(showMusic);
 
 function HomeMusicCard({ entry }: { entry: HomeMusic }) {
-  const image = useResponsiveImage(entry.image, "64px");
+  const live = useMusicLiveMetadata(entry);
+  const image = useResponsiveImage(live.image, "64px");
   const state = useMusicSession();
   const active = state.entry?.section === entry.section && state.entry?.slug === entry.slug;
   const playing = active && state.playing;
   const loading = active && state.status === "loading";
   const toggle = () => {
     if (active && state.status === "ready") musicSession.toggle();
-    else if (!loading) void musicSession.load({ ...entry, firstParagraph: "", wordCount: 0 });
+    else if (!loading) void musicSession.load({ ...entry, ...live, firstParagraph: "", wordCount: 0 });
   };
   return (
     <div className="home-music-card">
       <a href={contentRoute("music", entry)}>
         <div className="home-music-cover">
           {image.src ? (
-            <img {...image} alt={`${entry.sourceTitle}的封面`} loading="lazy" decoding="async" />
+            <img {...image} alt={`${live.sourceTitle}的封面`} loading="lazy" decoding="async" />
           ) : (
             <Disc size={28} weight="duotone" />
           )}
         </div>
         <span>
-          <strong>{entry.sourceTitle}</strong>
-          {entry.sourceMeta && <small>{entry.sourceMeta}</small>}
+          <strong>{live.sourceTitle}</strong>
+          {live.sourceMeta && <small>{live.sourceMeta}</small>}
         </span>
       </a>
       {parseMetingLibraryUrl(entry.url) && (
         <button
           className="home-music-play"
-          aria-label={`${playing ? "暂停" : "播放"} ${entry.sourceTitle}`}
+          aria-label={`${playing ? "暂停" : "播放"} ${live.sourceTitle}`}
           aria-pressed={playing || loading}
           aria-busy={loading}
           onClick={toggle}
