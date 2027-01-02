@@ -30,14 +30,16 @@
 .rich-article blockquote.article-callout>header svg { flex:none; }
 .rich-article blockquote.article-callout>header strong { color:inherit; font-weight:700; }
 .rich-article blockquote.article-callout>div { min-width:0; color:var(--text); font-size:.94em; line-height:1.75; }
-.rich-article blockquote.article-callout>div>p { margin:.2em 0; }
-.rich-article blockquote.article-callout>div>p:first-child { margin-top:0; }
-.rich-article blockquote.article-callout>div>p:last-child { margin-bottom:0; }
+.rich-article blockquote.article-callout>div>:is(p,ul,ol) { margin:1em 0; }
+.rich-article blockquote.article-callout>div>:first-child { margin-top:0; }
+.rich-article blockquote.article-callout>div>:last-child { margin-bottom:0; }
+.rich-article blockquote.article-callout>div :is(ul,ol) :is(ul,ol) { margin:.45em 0 0; }
+.rich-article blockquote.article-callout>div :is(ul,ol)>li:last-child { margin-bottom:0; }
 .rich-article blockquote.article-callout--note { --callout-color:var(--blue); --callout-background:color-mix(in srgb,var(--blue) 10%,var(--surface)); }
-.rich-article blockquote.article-callout--tip { --callout-color:color-mix(in srgb,#5caeb0 72%,var(--accent) 28%); --callout-background:color-mix(in srgb,var(--callout-color) 9%,var(--surface)); }
-.rich-article blockquote.article-callout--important { --callout-color:color-mix(in srgb,#d43f72 74%,var(--accent) 26%); --callout-background:color-mix(in srgb,var(--callout-color) 9%,var(--surface)); }
-.rich-article blockquote.article-callout--warning { --callout-color:color-mix(in srgb,#d68a59 72%,var(--accent) 28%); --callout-background:color-mix(in srgb,var(--callout-color) 10%,var(--surface)); }
-.rich-article blockquote.article-callout--caution { --callout-color:color-mix(in srgb,#d08b58 60%,var(--accent) 40%); --callout-background:color-mix(in srgb,var(--callout-color) 9%,var(--surface)); }
+.rich-article blockquote.article-callout--tip { --callout-color:color-mix(in srgb,#4ba39e 76%,var(--accent) 24%); --callout-background:color-mix(in srgb,var(--callout-color) 9%,var(--surface)); }
+.rich-article blockquote.article-callout--important { --callout-color:color-mix(in srgb,#c24b8a 78%,var(--accent) 22%); --callout-background:color-mix(in srgb,var(--callout-color) 9%,var(--surface)); }
+.rich-article blockquote.article-callout--warning { --callout-color:color-mix(in srgb,#d4943a 82%,var(--accent) 18%); --callout-background:color-mix(in srgb,var(--callout-color) 10%,var(--surface)); }
+.rich-article blockquote.article-callout--caution { --callout-color:color-mix(in srgb,#d64c5a 82%,var(--accent) 18%); --callout-background:color-mix(in srgb,var(--callout-color) 9%,var(--surface)); }
 
 .rich-article blockquote.article-quote {
   --callout-color:#92929c;
@@ -99,7 +101,14 @@
 .mermaid-lightbox-divider { width:1px; height:18px; margin:0 4px; background:color-mix(in srgb,var(--line) 82%,transparent); }
 
 .rich-article .katex { font-size:1.04em; }
-.rich-article .katex-display { max-width:100%; margin:2em 0; overflow-x:auto; overflow-y:hidden; padding:4px 0 8px; overscroll-behavior-inline:contain; scrollbar-width:thin; }
+.rich-article .katex-display { max-width:100%; margin:2em 0; overflow-x:auto; overflow-y:hidden; padding:4px 0 8px; overscroll-behavior-inline:contain; }
+.mermaid-source::-webkit-scrollbar,.rich-article .katex-display::-webkit-scrollbar { width:8px; height:8px; }
+.mermaid-source::-webkit-scrollbar-track,.rich-article .katex-display::-webkit-scrollbar-track,.mermaid-source::-webkit-scrollbar-corner,.rich-article .katex-display::-webkit-scrollbar-corner { background:transparent; }
+.mermaid-source::-webkit-scrollbar-thumb,.rich-article .katex-display::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background-color:color-mix(in srgb,var(--muted) 42%,var(--accent)); background-clip:content-box; }
+.mermaid-source::-webkit-scrollbar-thumb:hover,.rich-article .katex-display::-webkit-scrollbar-thumb:hover { background-color:var(--accent); }
+@supports not selector(::-webkit-scrollbar) {
+  .mermaid-source,.rich-article .katex-display { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--muted) 42%,var(--accent)) transparent; }
+}
 .rich-article .katex-display>.katex { min-width:max-content; }
 /* Mermaid measures labels in temporary SVGs and #katex-temp outside the article. */
 svg[id^="fonscape-mermaid-"] .katex,#katex-temp .katex { font-size:16px; }
