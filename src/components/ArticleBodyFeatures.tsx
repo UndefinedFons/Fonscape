@@ -1,14 +1,14 @@
 import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BookmarkSimple } from "@phosphor-icons/react/BookmarkSimple";
 import { FrameCorners } from "@phosphor-icons/react/FrameCorners";
 import { Info } from "@phosphor-icons/react/Info";
 import { Lightbulb } from "@phosphor-icons/react/Lightbulb";
 import { Minus } from "@phosphor-icons/react/Minus";
 import { Plus } from "@phosphor-icons/react/Plus";
+import { Prohibit } from "@phosphor-icons/react/Prohibit";
 import { Quotes } from "@phosphor-icons/react/Quotes";
-import { ShieldWarning } from "@phosphor-icons/react/ShieldWarning";
-import { WarningCircle } from "@phosphor-icons/react/WarningCircle";
-import { WarningOctagon } from "@phosphor-icons/react/WarningOctagon";
+import { Warning } from "@phosphor-icons/react/Warning";
 import { X } from "@phosphor-icons/react/X";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
@@ -23,9 +23,9 @@ type AlertType = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
 const ALERT_ICONS: Record<AlertType, PhosphorIcon> = {
   NOTE: Info,
   TIP: Lightbulb,
-  IMPORTANT: ShieldWarning,
-  WARNING: WarningOctagon,
-  CAUTION: WarningCircle,
+  IMPORTANT: BookmarkSimple,
+  WARNING: Warning,
+  CAUTION: Prohibit,
 };
 const MAX_MERMAID_SOURCE_LENGTH = 12000;
 const MAX_MERMAID_SVG_CACHE = 32;
@@ -120,7 +120,17 @@ function removeAlertFromChildren(children: ReactNode): ReactNode[] {
     return next ? [next] : [];
   });
   if (!markerRemoved) return items;
-  const nextFirst = cloneElement<{ children?: ReactNode }>(first, {}, nextChildren);
+  let trimmedChildren = nextChildren;
+  while (trimmedChildren.length > 0 && (
+    (typeof trimmedChildren[0] === "string" && !trimmedChildren[0].trim())
+    || (isValidElement(trimmedChildren[0]) && trimmedChildren[0].type === "br")
+  )) {
+    trimmedChildren = trimmedChildren.slice(1);
+  }
+  if (trimmedChildren.length === 0) {
+    return items.filter((_, index) => index !== firstIndex);
+  }
+  const nextFirst = cloneElement<{ children?: ReactNode }>(first, {}, trimmedChildren);
   return items.map((item, index) => index === firstIndex ? nextFirst : item);
 }
 
